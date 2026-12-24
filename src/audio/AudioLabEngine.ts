@@ -76,6 +76,10 @@ export class AudioLabEngine {
   private vocalLimiter: DynamicsCompressorNode | null = null;
   private monitorGain: GainNode | null = null;
 
+  // Derivación dual independiente para KANTOK Remote Monitor (WebRTC LAN experimental)
+  private remoteVoiceDest: MediaStreamAudioDestinationNode | null = null;
+  private remoteMusicDest: MediaStreamAudioDestinationNode | null = null;
+
   // Nodo AudioWorklet de pitch (rama de análisis) y KANTOK Vocal Engine (Fase II)
   private pitchWorklet: AudioWorkletNode | null = null;
   private workletSilentSink: GainNode | null = null;
@@ -1288,6 +1292,33 @@ export class AudioLabEngine {
     return {
       rmsDb: linearToDb(rms),
       peakDb: linearToDb(peak),
+    };
+  }
+
+  /**
+   * Expone derivaciones independientes de voz procesada (post TD-PSOLA + Vocal Match + limitador)
+   * y pista musical para transmisión WebRTC LAN (KANTOK Remote Monitor experimental).
+   * No altera ni interrumpe la salida principal (Focusrite / monitores externos) ni FeedbackGuard.
+   */
+  public async getRemoteMonitorStreams(): Promise<{
+    voiceStream: MediaStream;
+    musicStream: MediaStream;
+    sampleRate: number;
+  }> {
+    const ctx = await this.ensureContext(true);
+    if (!this.remoteVoiceDest) {
+      this.remoteVoiceDest = ctx.createMediaStreamDestination();
+      this.vocalLimiter?.connect(this.remoteVoiceDest);
+    }
+    if (!this.remoteMusicDest) {
+      this.remoteMusicDest = ctx.createMediaStreamDestination();
+      this.trackGain?.connect(this.remoteMusicDest);
+      this.guideVocalGain?.connect(this.remoteMusicDest);
+    }
+    return {
+      voiceStream: this.remoteVoiceDest.stream,
+      musicStream: this.remoteMusicDest.stream,
+      sampleRate: ctx.sampleRate,
     };
   }
 

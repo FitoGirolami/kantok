@@ -13,10 +13,23 @@ import { KantokVoicePanel } from './components/KantokVoicePanel';
 import { KeyScaleSelector } from './components/KeyScaleSelector';
 import { LatencyDiagnostics } from './components/LatencyDiagnostics';
 import { MixerDeck } from './components/MixerDeck';
+import { MobileCompanionView } from './components/MobileCompanionView';
 import { PitchTunerPanel } from './components/PitchTunerPanel';
 import type { PitchHistoryPoint } from './components/PitchTraceCanvas';
+import { RemoteMonitorModal } from './components/RemoteMonitorModal';
 import { RockvoxKaraokePanel } from './components/RockvoxKaraokePanel';
 import type { PreparationStage } from './components/SongPickerModal';
+import {
+  computeLatencyBreakdown,
+  type CompanionBridgeSession,
+  type CompanionHeadphoneMode,
+  type CompanionPendingClient,
+} from './companion/types';
+import {
+  checkCompanionBridgeHealth,
+  createCompanionBridgeSession,
+  KantokCompanionHost,
+} from './companion/webrtcCompanion';
 import { analyzePitch } from './dsp/musicTheory';
 import { createDefaultRockVocalMatchProfile } from './dsp/vocalMatchAnalyzer';
 import {
@@ -114,7 +127,18 @@ const INITIAL_METERS: MeterLevels = {
 };
 
 export default function App() {
+  if (
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('companion') === '1'
+  ) {
+    return <MobileCompanionView />;
+  }
+  return <KantokStudioApp />;
+}
+
+function KantokStudioApp() {
   const engineRef = useRef<AudioLabEngine | null>(null);
+  const companionHostRef = useRef<KantokCompanionHost | null>(null);
 
   // Fase III — Vista principal KANTOK vs Laboratorio técnico interno (?lab=1)
   const [viewMode, setViewMode] = useState<'kantok' | 'lab'>(() => {
@@ -575,6 +599,157 @@ export default function App() {
     []
   );
 
+  // Estado experimental KANTOK Remote Monitor & Live Companion (WebRTC LAN)
+  const [remoteMonitorOpen, setRemoteMonitorOpen] = useState(false);
+  const [bridgeAvailable, setBridgeAvailable] = useState(false);
+  const [bridgeLanIp, setBridgeLanIp] = useState<string | null>(null);
+  const [companionSession, setCompanionSession] = useState<CompanionBridgeSession | null>(null);
+  const [companionStatus, setCompanionStatus] = useState('idle');
+  const [companionRtcState, setCompanionRtcState] = useState('new');
+  const [companionPendingClient, setCompanionPendingClient] =
+    useState<CompanionPendingClient | null>(null);
+  const [companionRttMs, setCompanionRttMs] = useState<number | null>(null);
+  const [companionJitterMs, setCompanionJitterMs] = useState<number | null>(null);
+  const [companionJbMs, setCompanionJbMs] = useState<number | null>(null);
+  const [companionPacketsLost, setCompanionPacketsLost] = useState(0);
+  const [companionHeadphoneMode, setCompanionHeadphoneMode] =
+    useState<CompanionHeadphoneMode>('wired');
+  const [companionError, setCompanionError] = useState<string | null>(null);
+
+  const checkBridge = useCallback(async () => {
+    const h = await checkCompanionBridgeHealth();
+    setBridgeAvailable(h.ok);
+    setBridgeLanIp(h.lanIp ?? null);
+  }, []);
+
+  useEffect(() => {
+    if (remoteMonitorOpen) {
+      void checkBridge();
+    }
+  }, [remoteMonitorOpen, checkBridge]);
+
+  const handleStopCompanionSession = useCallback(async () => {
+    if (companionHostRef.current) {
+      await companionHostRef.current.dispose();
+      companionHostRef.current = null;
+    }
+    setCompanionSession(null);
+    setCompanionStatus('idle');
+    setCompanionRtcState('new');
+    setCompanionPendingClient(null);
+    setCompanionRttMs(null);
+    setCompanionJbMs(null);
+    setCompanionJitterMs(null);
+    setCompanionPacketsLost(0);
+    setCompanionError(null);
+  }, []);
+
+  const handleStartCompanionSession = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setCompanionError(null);
+    try {
+      await handleStopCompanionSession();
+      const session = await createCompanionBridgeSession();
+      const { voiceStream, musicStream } = await engine.getRemoteMonitorStreams();
+      const host = new KantokCompanionHost({
+        session,
+        voiceStream,
+        musicStream,
+        callbacks: {
+          onStatusChange: (status, pending) => {
+            setCompanionStatus(status);
+            if (pending) setCompanionPendingClient(pending);
+          },
+          onRtcStateChange: (st) => setCompanionRtcState(st),
+          onLatencySample: (rtt, jitter, lost) => {
+            if (rtt !== null) setCompanionRttMs(rtt);
+            if (jitter !== null) setCompanionJitterMs(jitter);
+            setCompanionPacketsLost(lost);
+          },
+          onRemoteCommand: (action, sec) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            if (action === 'play') void eng.playTrack();
+            else if (action === 'pause') eng.pauseTrack();
+            else if (action === 'restart') eng.seekTrack(0);
+            else if (action === 'seek' && typeof sec === 'number') eng.seekTrack(sec);
+          },
+          onClientTelemetry: (mode, jbMs, lost) => {
+            setCompanionHeadphoneMode(mode);
+            if (jbMs !== null) setCompanionJbMs(jbMs);
+            setCompanionPacketsLost(lost);
+          },
+          onError: (msg) => setCompanionError(msg),
+        },
+      });
+      companionHostRef.current = host;
+      setCompanionSession(session);
+      setCompanionStatus('waiting_for_phone');
+      host.startPolling();
+    } catch (err) {
+      setCompanionError(
+        err instanceof Error ? err.message : 'No se pudo iniciar la sesión de monitor remoto.'
+      );
+    }
+  }, [handleStopCompanionSession]);
+
+  // Enviar sincronización de letras y progreso al teléfono cuando esté conectado
+  useEffect(() => {
+    if (companionRtcState !== 'connected' || !companionHostRef.current) return;
+    const pcDspMs =
+      kantokTelemetry.algorithmicLatencyMs +
+      (latency.baseLatencyMs ?? 10);
+    companionHostRef.current.sendSyncState({
+      type: 'sync_state',
+      songTitle: rockvoxPkg?.manifest.metadata.title ?? track.title,
+      artist: rockvoxPkg?.manifest.metadata.artist ?? '',
+      isPlaying: track.isPlaying,
+      currentTimeSec: track.currentTimeSec,
+      durationSec: track.durationSec,
+      activePreset: simplePreset,
+      lines: (rockvoxPkg?.lyrics.lines ?? []).map((l) => ({
+        id: l.id,
+        startSec: l.startSec,
+        endSec: l.endSec,
+        text: l.text,
+      })),
+      pcDspMs: Number(pcDspMs.toFixed(1)),
+      sentAtMs: Date.now(),
+    });
+  }, [
+    companionRtcState,
+    rockvoxPkg,
+    track.title,
+    track.isPlaying,
+    track.currentTimeSec,
+    track.durationSec,
+    simplePreset,
+    kantokTelemetry.algorithmicLatencyMs,
+    latency.baseLatencyMs,
+  ]);
+
+  const companionLatencyBreakdown = useMemo(
+    () =>
+      computeLatencyBreakdown({
+        pcDspMs: kantokTelemetry.algorithmicLatencyMs + (latency.baseLatencyMs ?? 10),
+        webrtcRttMs: companionRttMs,
+        jitterBufferMs: companionJbMs,
+        jitterMs: companionJitterMs,
+        packetsLost: companionPacketsLost,
+        headphoneMode: companionHeadphoneMode,
+      }),
+    [
+      kantokTelemetry.algorithmicLatencyMs,
+      latency.baseLatencyMs,
+      companionRttMs,
+      companionJbMs,
+      companionJitterMs,
+      companionPacketsLost,
+      companionHeadphoneMode,
+    ]
+  );
+
   // Autocarga opcional del paquete piloto local SOLO en servidor de desarrollo (?pilot=1)
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -590,50 +765,72 @@ export default function App() {
 
   if (viewMode === 'kantok') {
     return (
-      <KantokKaraokeStage
-        locale={locale}
-        t={t}
-        track={track}
-        rockvoxPkg={rockvoxPkg}
-        micActive={micActive}
-        micVolume={micVolume}
-        trackVolume={trackVolume}
-        guideVocalEnabled={guideVocalEnabled}
-        safety={safety}
-        simplePreset={simplePreset}
-        loading={loadingTrack}
-        prepStage={prepStage}
-        errorBanner={errorBanner}
-        showLocalDevPilot={Boolean(import.meta.env.DEV)}
-        onLocaleChange={setLocale}
-        onOpenLab={() => setViewMode('lab')}
-        onPlay={() => void engineRef.current?.playTrack()}
-        onPause={() => engineRef.current?.pauseTrack()}
-        onRestart={() => engineRef.current?.seekTrack(0)}
-        onSeek={(sec) => engineRef.current?.seekTrack(sec)}
-        onToggleMicWithAutoAssist={() => void handleToggleMicAutoAssist()}
-        onMicVolumeChange={(v) => {
-          setMicVolume(v);
-          engineRef.current?.setMicVolume(v);
-        }}
-        onTrackVolumeChange={(v) => {
-          setTrackVolume(v);
-          engineRef.current?.setTrackVolume(v);
-        }}
-        onSimplePresetChange={handleSimplePresetChange}
-        onToggleGuideVocal={() => {
-          const next = !guideVocalEnabled;
-          setGuideVocalEnabled(next);
-          engineRef.current?.setGuideVocalEnabled(next);
-        }}
-        onSelectRockvoxFolder={(files) => void handleSelectRockvoxDirectory(files)}
-        onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
-        onSelectAudioFile={(file) => void handleUploadFile(file)}
-        onSelectLocalDevPilot={(folder, preferRemoteEngine) =>
-          void handleLoadLocalDevPilot(folder, undefined, preferRemoteEngine)
-        }
-        onDismissError={() => setErrorBanner(null)}
-      />
+      <>
+        <KantokKaraokeStage
+          locale={locale}
+          t={t}
+          track={track}
+          rockvoxPkg={rockvoxPkg}
+          micActive={micActive}
+          micVolume={micVolume}
+          trackVolume={trackVolume}
+          guideVocalEnabled={guideVocalEnabled}
+          safety={safety}
+          simplePreset={simplePreset}
+          loading={loadingTrack}
+          prepStage={prepStage}
+          errorBanner={errorBanner}
+          showLocalDevPilot={Boolean(import.meta.env.DEV)}
+          onLocaleChange={setLocale}
+          onOpenLab={() => setViewMode('lab')}
+          onOpenRemoteMonitor={() => setRemoteMonitorOpen(true)}
+          remoteMonitorActive={Boolean(companionSession)}
+          onPlay={() => void engineRef.current?.playTrack()}
+          onPause={() => engineRef.current?.pauseTrack()}
+          onRestart={() => engineRef.current?.seekTrack(0)}
+          onSeek={(sec) => engineRef.current?.seekTrack(sec)}
+          onToggleMicWithAutoAssist={() => void handleToggleMicAutoAssist()}
+          onMicVolumeChange={(v) => {
+            setMicVolume(v);
+            engineRef.current?.setMicVolume(v);
+          }}
+          onTrackVolumeChange={(v) => {
+            setTrackVolume(v);
+            engineRef.current?.setTrackVolume(v);
+          }}
+          onSimplePresetChange={handleSimplePresetChange}
+          onToggleGuideVocal={() => {
+            const next = !guideVocalEnabled;
+            setGuideVocalEnabled(next);
+            engineRef.current?.setGuideVocalEnabled(next);
+          }}
+          onSelectRockvoxFolder={(files) => void handleSelectRockvoxDirectory(files)}
+          onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
+          onSelectAudioFile={(file) => void handleUploadFile(file)}
+          onSelectLocalDevPilot={(folder, preferRemoteEngine) =>
+            void handleLoadLocalDevPilot(folder, undefined, preferRemoteEngine)
+          }
+          onDismissError={() => setErrorBanner(null)}
+        />
+        <RemoteMonitorModal
+          open={remoteMonitorOpen}
+          bridgeAvailable={bridgeAvailable}
+          bridgeLanIp={bridgeLanIp}
+          session={companionSession}
+          sessionStatus={companionStatus}
+          rtcState={companionRtcState}
+          pendingClient={companionPendingClient}
+          latencyBreakdown={companionLatencyBreakdown}
+          errorMsg={companionError}
+          onClose={() => setRemoteMonitorOpen(false)}
+          onCheckBridge={() => void checkBridge()}
+          onStartSession={() => void handleStartCompanionSession()}
+          onStopSession={() => void handleStopCompanionSession()}
+          onAuthorizeClient={(allow) =>
+            void companionHostRef.current?.authorizeClient(allow)
+          }
+        />
+      </>
     );
   }
 

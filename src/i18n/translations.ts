@@ -95,6 +95,7 @@ export interface KantokTranslations {
   localEngineConnectBtn: string;
   localEngineDisconnectBtn: string;
   localEngineHint: string;
+  openRemoteMonitor: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -204,6 +205,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineConnectBtn: 'Vincular',
     localEngineDisconnectBtn: 'Desvincular',
     localEngineHint: 'Inicia run_local_engine.py en tu equipo para acceder a tu biblioteca privada.',
+    openRemoteMonitor: 'Monitor remoto inalámbrico (Experimental)',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -310,6 +312,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineConnectBtn: 'Link',
     localEngineDisconnectBtn: 'Unlink',
     localEngineHint: 'Run run_local_engine.py locally to connect your private library.',
+    openRemoteMonitor: 'Wireless remote monitor (Experimental)',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -416,6 +419,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineConnectBtn: 'Vincular',
     localEngineDisconnectBtn: 'Desvincular',
     localEngineHint: 'Execute run_local_engine.py localmente para conectar sua biblioteca privada.',
+    openRemoteMonitor: 'Monitor remoto sem fio (Experimental)',
   },
 };
 

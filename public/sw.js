@@ -1,5 +1,5 @@
 // KANTOK — Service Worker base para PWA estática en https://kantok.app
-const CACHE_NAME = 'kantok-alpha-v0.3.2';
+const CACHE_NAME = 'kantok-alpha-v0.3.3';
 const CORE_ASSETS = [
   '/',
   '/index.html',

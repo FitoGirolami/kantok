@@ -63,6 +63,8 @@ interface KantokKaraokeStageProps {
   showLocalDevPilot: boolean;
   onLocaleChange: (loc: KantokLocale) => void;
   onOpenLab: () => void;
+  onOpenRemoteMonitor: () => void;
+  remoteMonitorActive?: boolean;
   onPlay: () => void;
   onPause: () => void;
   onRestart: () => void;
@@ -120,6 +122,8 @@ export function KantokKaraokeStage({
   showLocalDevPilot,
   onLocaleChange,
   onOpenLab,
+  onOpenRemoteMonitor,
+  remoteMonitorActive,
   onPlay,
   onPause,
   onRestart,
@@ -375,6 +379,17 @@ export function KantokKaraokeStage({
         </div>
 
         <div className="kantok-top-actions">
+          {remoteMonitorActive && (
+            <button
+              type="button"
+              className="k-btn k-btn-mic-on"
+              style={{ padding: '5px 11px', fontSize: '0.76rem', borderRadius: 999 }}
+              onClick={onOpenRemoteMonitor}
+            >
+              Live Monitor
+            </button>
+          )}
+
           {engineStatus.state === 'connected_engine' && (
             <span className="k-engine-badge" title={engineStatus.engineUrl}>
               <span className="k-engine-dot" />
@@ -1012,18 +1027,32 @@ export function KantokKaraokeStage({
               </button>
 
               {advancedOpen && (
-                <button
-                  type="button"
-                  className="k-btn"
-                  style={{ justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    onOpenLab();
-                  }}
-                >
-                  <FlaskConical size={15} color="#FFB343" />
-                  {t.openTechLab}
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="k-btn"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onOpenRemoteMonitor();
+                    }}
+                  >
+                    <Headphones size={15} color="#FFB343" />
+                    {t.openRemoteMonitor}
+                  </button>
+                  <button
+                    type="button"
+                    className="k-btn"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onOpenLab();
+                    }}
+                  >
+                    <FlaskConical size={15} color="#FFB343" />
+                    {t.openTechLab}
+                  </button>
+                </div>
               )}
             </div>
           </div>
