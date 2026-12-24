@@ -49,6 +49,7 @@ models/*
 # Resultados privados y snapshots pesados locales
 benchmarks/private/
 benchmarks/snapshots/
+KANTOK_LIBRARY_REPORT.json
 
 # Sistema operativo / editores
 .DS_Store

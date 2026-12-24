@@ -58,6 +58,24 @@ export interface KantokTranslations {
   prepDecodingAudio: string;
   prepAnalyzingVocal: string;
   prepDone: string;
+  localLibraryTitle: string;
+  localLibrarySingBtn: string;
+  localLibraryRefresh: string;
+  localLibraryProcessing: string;
+  localLibraryReadyCount: string;
+  selectorTitle: string;
+  selectorSearchPlaceholder: string;
+  selectorAddSongs: string;
+  selectorTryDemo: string;
+  selectorPreparedFolder: string;
+  selectorPreparing: string;
+  selectorPending: string;
+  selectorError: string;
+  selectorEmptyPublic: string;
+  selectorNoMatches: string;
+  selectorPlaySong: string;
+  selectorAddedToQueue: string;
+  selectorPublicAudioNote: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -129,6 +147,25 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     prepDecodingAudio: 'Preparando pista instrumental y perfil vocal…',
     prepAnalyzingVocal: 'Ajustando asistencia vocal automática…',
     prepDone: 'Canción lista para cantar.',
+    localLibraryTitle: 'Biblioteca local KANTOK',
+    localLibrarySingBtn: 'Cantar',
+    localLibraryRefresh: 'Actualizar lista',
+    localLibraryProcessing: 'Procesando en segundo plano:',
+    localLibraryReadyCount: 'canciones listas',
+    selectorTitle: 'Canciones',
+    selectorSearchPlaceholder: 'Buscar por título o artista',
+    selectorAddSongs: 'Agregar canciones',
+    selectorTryDemo: 'Probar demo',
+    selectorPreparedFolder: 'Carpeta preparada',
+    selectorPreparing: 'Preparando…',
+    selectorPending: 'En preparación',
+    selectorError: 'No disponible',
+    selectorEmptyPublic: 'Agrega una canción o prueba la demo para empezar a cantar.',
+    selectorNoMatches: 'Sin resultados para esa búsqueda.',
+    selectorPlaySong: 'Reproducir canción',
+    selectorAddedToQueue: 'Agregadas a la cola local de preparación.',
+    selectorPublicAudioNote:
+      'Audio cargado localmente. Para separar voz y sincronizar letra se requiere preparación previa en KANTOK local.',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -197,6 +234,25 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     prepDecodingAudio: 'Preparing instrumental track and vocal profile…',
     prepAnalyzingVocal: 'Configuring automatic vocal assistance…',
     prepDone: 'Song ready to sing.',
+    localLibraryTitle: 'Local KANTOK library',
+    localLibrarySingBtn: 'Sing',
+    localLibraryRefresh: 'Refresh list',
+    localLibraryProcessing: 'Processing in background:',
+    localLibraryReadyCount: 'songs ready',
+    selectorTitle: 'Songs',
+    selectorSearchPlaceholder: 'Search by title or artist',
+    selectorAddSongs: 'Add songs',
+    selectorTryDemo: 'Try demo',
+    selectorPreparedFolder: 'Prepared folder',
+    selectorPreparing: 'Preparing…',
+    selectorPending: 'In queue',
+    selectorError: 'Unavailable',
+    selectorEmptyPublic: 'Add a song or try the demo to start singing.',
+    selectorNoMatches: 'No matching songs found.',
+    selectorPlaySong: 'Play song',
+    selectorAddedToQueue: 'Added to the local preparation queue.',
+    selectorPublicAudioNote:
+      'Audio loaded locally. Vocal separation and synced lyrics require prior preparation with local KANTOK.',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -265,6 +321,25 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     prepDecodingAudio: 'Preparando pista instrumental e perfil vocal…',
     prepAnalyzingVocal: 'Ajustando assistência vocal automática…',
     prepDone: 'Música pronta para cantar.',
+    localLibraryTitle: 'Biblioteca local KANTOK',
+    localLibrarySingBtn: 'Cantar',
+    localLibraryRefresh: 'Atualizar lista',
+    localLibraryProcessing: 'Processando em segundo plano:',
+    localLibraryReadyCount: 'músicas prontas',
+    selectorTitle: 'Músicas',
+    selectorSearchPlaceholder: 'Buscar por título ou artista',
+    selectorAddSongs: 'Adicionar músicas',
+    selectorTryDemo: 'Testar demo',
+    selectorPreparedFolder: 'Pasta preparada',
+    selectorPreparing: 'Preparando…',
+    selectorPending: 'Na fila',
+    selectorError: 'Indisponível',
+    selectorEmptyPublic: 'Adicione uma música ou teste a demo para começar a cantar.',
+    selectorNoMatches: 'Nenhuma música encontrada.',
+    selectorPlaySong: 'Reproduzir música',
+    selectorAddedToQueue: 'Adicionadas à fila local de preparação.',
+    selectorPublicAudioNote:
+      'Áudio carregado localmente. Separação vocal e letra sincronizada exigem preparação prévia no KANTOK local.',
   },
 };
 

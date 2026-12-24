@@ -1,7 +1,9 @@
 import { midiToFrequency, midiToNoteParts } from '../dsp/musicTheory';
 import { renderSyntheticBackingTrack } from '../dsp/syntheticSignals';
+import type { VocalMatchProfile } from '../types/kantokVoice';
 import type {
   LoadedRockvoxPackage,
+  LocalLibraryResponse,
   RockvoxBeatsData,
   RockvoxChordsData,
   RockvoxLyricsData,
@@ -10,6 +12,60 @@ import type {
   RockvoxMelodyNote,
 } from '../types/rockvox';
 import { parseLrc } from './lrcParser';
+
+/**
+ * Consulta la biblioteca local de paquetes .rockvox servida en modo desarrollo (/corpus/procesados/).
+ * Devuelve null en despliegues estáticos públicos (GitHub Pages / kantok.app).
+ */
+export async function fetchLocalDevLibrary(
+  signal?: AbortSignal
+): Promise<LocalLibraryResponse | null> {
+  try {
+    const res = await fetch('/__local_pilot__/library', { signal, cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as LocalLibraryResponse;
+    if (!data || !Array.isArray(data.songs)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Envía un archivo de audio (MP3, WAV, FLAC, OGG, M4A) a la cola local de procesamiento
+ * del entorno de desarrollo (/corpus/originales/). Nunca opera en la web pública.
+ */
+export async function uploadAudioToLocalQueue(
+  file: File
+): Promise<{ ok: boolean; filename?: string; alreadyExists?: boolean; error?: string }> {
+  try {
+    const res = await fetch('/__local_pilot__/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Filename': encodeURIComponent(file.name),
+      },
+      body: file,
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      filename?: string;
+      alreadyExists?: boolean;
+      error?: string;
+    };
+    return {
+      ok: Boolean(res.ok && data.ok),
+      filename: data.filename,
+      alreadyExists: data.alreadyExists,
+      error: data.error,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'No se pudo enviar la canción a la cola local.',
+    };
+  }
+}
 
 export interface ParsedRockvoxDirectory {
   pkg: LoadedRockvoxPackage;
@@ -124,6 +180,17 @@ export async function loadRockvoxFromLocalDevServer(
   const beats: RockvoxBeatsData | null =
     bRes && bRes.ok ? ((await bRes.json()) as RockvoxBeatsData) : null;
 
+  const vmPath = manifest.assets.vocalMatchJson ?? 'vocal_match.json';
+  let vocalMatch: VocalMatchProfile | null = null;
+  try {
+    const vmRes = await fetch(`${base}/${vmPath}`, { signal });
+    if (vmRes.ok) {
+      vocalMatch = (await vmRes.json()) as VocalMatchProfile;
+    }
+  } catch {
+    // Paquete sin vocal_match.json precalculado: se analizará al cargar
+  }
+
   // Verificar hashes SHA-256 sobre archivos cargados
   let integrityStatus: 'unverified' | 'verified' | 'mismatch' = 'unverified';
   const assetHashes = (manifest as unknown as { assetHashes?: Record<string, string> }).assetHashes;
@@ -153,6 +220,7 @@ export async function loadRockvoxFromLocalDevServer(
       melody,
       chords,
       beats,
+      vocalMatch,
       hasVocalsStem: vocalsFile !== null,
       availableExtraStems,
       integrityStatus,
@@ -288,6 +356,17 @@ export async function loadRockvoxFromFileList(files: FileList): Promise<ParsedRo
     }
   }
 
+  let vocalMatch: VocalMatchProfile | null = null;
+  const vmRelPath = (manifest.assets.vocalMatchJson ?? 'vocal_match.json').toLowerCase();
+  const vmFile = byRelPath.get(vmRelPath);
+  if (vmFile) {
+    try {
+      vocalMatch = JSON.parse(await vmFile.text()) as VocalMatchProfile;
+    } catch {
+      vocalMatch = null;
+    }
+  }
+
   const extraStemFiles: Partial<Record<'drums' | 'bass' | 'other', File>> = {};
   const availableExtraStems: ('drums' | 'bass' | 'other')[] = [];
   if (manifest.assets.extraStems) {
@@ -334,6 +413,7 @@ export async function loadRockvoxFromFileList(files: FileList): Promise<ParsedRo
       melody,
       chords,
       beats,
+      vocalMatch,
       hasVocalsStem: vocalsFile !== null,
       availableExtraStems,
       integrityStatus,

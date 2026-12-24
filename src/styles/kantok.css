@@ -560,6 +560,252 @@ input[type='range'].k-slider::-webkit-slider-thumb {
   font-weight: 700;
 }
 
+/* ==========================================================================
+   Minimalist Song Library Selector
+   ========================================================================== */
+.k-library-modal {
+  max-width: 600px;
+  gap: 14px;
+  padding: 20px 22px;
+  overflow: hidden;
+}
+
+.k-library-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.k-library-count {
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--k-amber-soft);
+  color: var(--k-amber);
+}
+
+.k-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.k-search-icon {
+  position: absolute;
+  left: 13px;
+  color: var(--k-text-muted);
+  pointer-events: none;
+}
+
+.k-search-input {
+  width: 100%;
+  background: var(--k-bg);
+  border: 1px solid var(--k-border);
+  border-radius: 12px;
+  color: var(--k-text);
+  font-family: inherit;
+  font-size: 0.92rem;
+  padding: 11px 36px 11px 38px;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.k-search-input::placeholder {
+  color: var(--k-text-muted);
+}
+
+.k-search-input:focus {
+  border-color: var(--k-border-strong);
+}
+
+.k-search-clear {
+  position: absolute;
+  right: 10px;
+  border: none;
+  background: transparent;
+  color: var(--k-text-secondary);
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.k-library-toast {
+  font-size: 0.8rem;
+  color: var(--k-amber);
+  background: var(--k-amber-soft);
+  border: 1px solid var(--k-border-strong);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.k-library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46dvh;
+  min-height: 180px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.k-library-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.k-library-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.k-library-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.k-library-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 179, 67, 0.45);
+}
+
+.k-song-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.k-song-row.is-ready {
+  cursor: pointer;
+}
+
+.k-song-row.is-ready:hover {
+  background: var(--k-surface-hover);
+  border-color: var(--k-border);
+}
+
+.k-song-row.is-pending {
+  opacity: 0.62;
+}
+
+.k-song-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.k-song-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--k-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-song-sub {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--k-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-song-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.k-song-play-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--k-amber);
+  color: #101113;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.k-song-play-btn:hover:not(:disabled) {
+  background: #ffc266;
+  transform: scale(1.06);
+}
+
+.k-song-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--k-text-muted);
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.k-song-status.is-preparing {
+  color: var(--k-amber);
+  background: var(--k-amber-soft);
+}
+
+.k-song-status.is-error {
+  color: var(--k-danger);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.k-library-empty {
+  margin: auto;
+  padding: 36px 16px;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--k-text-secondary);
+}
+
+.k-library-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--k-border);
+  flex-wrap: wrap;
+}
+
+.k-library-secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes kantok-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.k-spin {
+  animation: kantok-spin 1s linear infinite;
+}
+
 .k-option-card {
   background: var(--k-bg);
   border: 1px solid var(--k-border);

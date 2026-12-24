@@ -475,7 +475,8 @@ export default function App() {
         parsed.vocalsFile,
         parsed.pkg.manifest.metadata.title,
         `ROCKVOX v${parsed.pkg.manifest.schemaVersion} · ${parsed.pkg.manifest.metadata.artist}`,
-        parsed.extraStemFiles
+        parsed.extraStemFiles,
+        parsed.pkg.vocalMatch ?? null
       );
       setPrepStage('ready');
     } catch (err) {
@@ -520,47 +521,51 @@ export default function App() {
     }
   }, []);
 
-  const handleLoadLocalDevPilot = useCallback(async (signal?: AbortSignal) => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setErrorBanner(null);
-    setLoadingTrack(true);
-    setPrepStage('reading');
-    try {
-      const parsed = await loadRockvoxFromLocalDevServer(undefined, signal);
-      if (signal?.aborted) return;
+  const handleLoadLocalDevPilot = useCallback(
+    async (packageFolder?: string, signal?: AbortSignal) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      setErrorBanner(null);
+      setLoadingTrack(true);
+      setPrepStage('reading');
+      try {
+        const parsed = await loadRockvoxFromLocalDevServer(packageFolder, signal);
+        if (signal?.aborted) return;
 
-      // Mostrar de inmediato metadatos, letras, melodía y estado SHA-256 mientras decodifica el audio
-      setRockvoxPkg(parsed.pkg);
-      setGuideVocalEnabled(false);
-      setStemMode('karaoke_mix');
-      setSelectedKey(parsed.pkg.manifest.metadata.key);
-      setSelectedScale(parsed.pkg.manifest.metadata.scale);
-      setPrepStage('decoding');
+        // Mostrar de inmediato metadatos, letras, melodía y estado SHA-256 mientras decodifica el audio
+        setRockvoxPkg(parsed.pkg);
+        setGuideVocalEnabled(false);
+        setStemMode('karaoke_mix');
+        setSelectedKey(parsed.pkg.manifest.metadata.key);
+        setSelectedScale(parsed.pkg.manifest.metadata.scale);
+        setPrepStage('decoding');
 
-      const currentEngine = engineRef.current;
-      if (!currentEngine || signal?.aborted) return;
+        const currentEngine = engineRef.current;
+        if (!currentEngine || signal?.aborted) return;
 
-      await currentEngine.loadRockvoxAudioFiles(
-        parsed.instrumentalFile,
-        parsed.vocalsFile,
-        parsed.pkg.manifest.metadata.title,
-        `ROCKVOX Piloto Local · ${parsed.pkg.manifest.metadata.artist}`,
-        parsed.extraStemFiles
-      );
-      if (!signal?.aborted) setPrepStage('ready');
-    } catch (err) {
-      if (signal?.aborted) return;
-      setPrepStage('idle');
-      setErrorBanner(
-        err instanceof Error ? err.message : 'No se pudo cargar el paquete piloto local.'
-      );
-    } finally {
-      if (!signal?.aborted) {
-        setLoadingTrack(false);
+        await currentEngine.loadRockvoxAudioFiles(
+          parsed.instrumentalFile,
+          parsed.vocalsFile,
+          parsed.pkg.manifest.metadata.title,
+          `Biblioteca Local KANTOK · ${parsed.pkg.manifest.metadata.artist}`,
+          parsed.extraStemFiles,
+          parsed.pkg.vocalMatch ?? null
+        );
+        if (!signal?.aborted) setPrepStage('ready');
+      } catch (err) {
+        if (signal?.aborted) return;
+        setPrepStage('idle');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'No se pudo cargar el paquete local.'
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setLoadingTrack(false);
+        }
       }
-    }
-  }, []);
+    },
+    []
+  );
 
   // Autocarga opcional del paquete piloto local SOLO en servidor de desarrollo (?pilot=1)
   useEffect(() => {
@@ -569,7 +574,7 @@ export default function App() {
     if (params.get('pilot') !== '1') return;
 
     const controller = new AbortController();
-    void handleLoadLocalDevPilot(controller.signal);
+    void handleLoadLocalDevPilot(undefined, controller.signal);
     return () => {
       controller.abort();
     };
@@ -617,7 +622,7 @@ export default function App() {
         onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
         onSelectAudioFile={(file) => void handleUploadFile(file)}
         onSelectLocalDevPilot={
-          import.meta.env.DEV ? () => void handleLoadLocalDevPilot() : undefined
+          import.meta.env.DEV ? (folder) => void handleLoadLocalDevPilot(folder) : undefined
         }
         onDismissError={() => setErrorBanner(null)}
       />

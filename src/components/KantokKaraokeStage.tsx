@@ -52,7 +52,7 @@ interface KantokKaraokeStageProps {
   onSelectRockvoxFolder: (files: FileList) => void;
   onSelectDemoSong: () => void;
   onSelectAudioFile: (file: File) => void;
-  onSelectLocalDevPilot?: () => void;
+  onSelectLocalDevPilot?: (packageFolder?: string) => void;
   onDismissError: () => void;
 }
 
@@ -243,7 +243,7 @@ export function KantokKaraokeStage({
           </div>
         )}
 
-        {/* Estado inicial comprensible en < 10 segundos */}
+        {/* Estado inicial minimalista */}
         {!track.loaded && !loading ? (
           <div className="kantok-welcome">
             <KantokLogo size={64} />
@@ -251,12 +251,6 @@ export function KantokKaraokeStage({
               Any song. <span>Your voice.</span>
             </h1>
             <p>{t.welcomeSubtitle}</p>
-
-            <div className="kantok-steps-strip">
-              <span className="kantok-step-chip active">{t.step1}</span>
-              <span className="kantok-step-chip">{t.step2}</span>
-              <span className="kantok-step-chip">{t.step3}</span>
-            </div>
 
             <div className="btn-row" style={{ justifyContent: 'center', marginTop: 4 }}>
               <button

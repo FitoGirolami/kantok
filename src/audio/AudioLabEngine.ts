@@ -814,7 +814,8 @@ export class AudioLabEngine {
     vocalsFile: File | null,
     title: string,
     subtitle: string,
-    extraStemFiles?: Partial<Record<'drums' | 'bass' | 'other', File>>
+    extraStemFiles?: Partial<Record<'drums' | 'bass' | 'other', File>>,
+    precomputedVocalMatch?: VocalMatchProfile | null
   ): Promise<boolean> {
     try {
       // No exigir ctx.resume() al decodificar (evita bloqueo por política autoplay sin gesto previo)
@@ -823,14 +824,23 @@ export class AudioLabEngine {
       const instDecoded = await ctx.decodeAudioData((await instrumentalFile.arrayBuffer()).slice(0));
       if (this.disposed) return false;
 
+      // Aplicar de inmediato el perfil Vocal Match precalculado si existe (evita recalcular FFT en cada carga)
+      if (precomputedVocalMatch) {
+        this.vocalMatchProfile = precomputedVocalMatch;
+        this.vocalMatchChain?.setProfile(precomputedVocalMatch);
+        this.callbacks.onVocalMatchProfile?.(precomputedVocalMatch);
+      }
+
       let vocalsDecoded: AudioBuffer | null = null;
       if (vocalsFile) {
         vocalsDecoded = await ctx.decodeAudioData((await vocalsFile.arrayBuffer()).slice(0));
         if (this.disposed) return false;
-        // Analizar acústicamente vocals.wav para construir el perfil real de KANTOK Vocal Match
-        this.vocalMatchProfile = analyzeVocalAudioBuffer(vocalsDecoded, `${title} · vocals.wav`);
-        this.vocalMatchChain?.setProfile(this.vocalMatchProfile);
-        this.callbacks.onVocalMatchProfile?.(this.vocalMatchProfile);
+        if (!precomputedVocalMatch) {
+          // Respaldo para paquetes ROCKVOX previos sin vocal_match.json
+          this.vocalMatchProfile = analyzeVocalAudioBuffer(vocalsDecoded, `${title} · vocals.wav`);
+          this.vocalMatchChain?.setProfile(this.vocalMatchProfile);
+          this.callbacks.onVocalMatchProfile?.(this.vocalMatchProfile);
+        }
       }
 
       // Los stems extra (drums, bass, other) se decodifican bajo demanda al seleccionarlos
