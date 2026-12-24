@@ -81,6 +81,20 @@ export interface KantokTranslations {
   returnToKaraoke: string;
   demoCardTitle: string;
   demoCardArtist: string;
+  settingsTitle: string;
+  languageLabel: string;
+  advancedSettings: string;
+  openTechLab: string;
+  addAudioFilesOption: string;
+  addPreparedFolderOption: string;
+  localEngineTitle: string;
+  localEngineConnected: string;
+  localEnginePairingNeeded: string;
+  localEngineNotDetected: string;
+  localEngineCodePlaceholder: string;
+  localEngineConnectBtn: string;
+  localEngineDisconnectBtn: string;
+  localEngineHint: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -176,6 +190,20 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     returnToKaraoke: 'Volver al karaoke',
     demoCardTitle: 'Ensayo Rioplatense (Demo)',
     demoCardArtist: 'KANTOK Studio · CC0',
+    settingsTitle: 'Configuración',
+    languageLabel: 'Idioma',
+    advancedSettings: 'Configuración avanzada',
+    openTechLab: 'Abrir laboratorio técnico (Lab)',
+    addAudioFilesOption: 'Archivos de audio (MP3, WAV, FLAC)',
+    addPreparedFolderOption: 'Carpeta preparada',
+    localEngineTitle: 'KANTOK Local Engine',
+    localEngineConnected: 'Conectado en este equipo',
+    localEnginePairingNeeded: 'Motor local detectado · Vincular biblioteca privada',
+    localEngineNotDetected: 'No detectado en 127.0.0.1:47891',
+    localEngineCodePlaceholder: 'Código de 6 dígitos o token',
+    localEngineConnectBtn: 'Vincular',
+    localEngineDisconnectBtn: 'Desvincular',
+    localEngineHint: 'Inicia run_local_engine.py en tu equipo para acceder a tu biblioteca privada.',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -268,6 +296,20 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     returnToKaraoke: 'Back to karaoke',
     demoCardTitle: 'Rioplatense Session (Demo)',
     demoCardArtist: 'KANTOK Studio · CC0',
+    settingsTitle: 'Settings',
+    languageLabel: 'Language',
+    advancedSettings: 'Advanced settings',
+    openTechLab: 'Open technical lab (Lab)',
+    addAudioFilesOption: 'Audio files (MP3, WAV, FLAC)',
+    addPreparedFolderOption: 'Prepared folder',
+    localEngineTitle: 'KANTOK Local Engine',
+    localEngineConnected: 'Connected on this device',
+    localEnginePairingNeeded: 'Local engine detected · Link private library',
+    localEngineNotDetected: 'Not detected on 127.0.0.1:47891',
+    localEngineCodePlaceholder: '6-digit code or token',
+    localEngineConnectBtn: 'Link',
+    localEngineDisconnectBtn: 'Unlink',
+    localEngineHint: 'Run run_local_engine.py locally to connect your private library.',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -360,6 +402,20 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     returnToKaraoke: 'Voltar ao karaokê',
     demoCardTitle: 'Ensaio Rioplatense (Demo)',
     demoCardArtist: 'KANTOK Studio · CC0',
+    settingsTitle: 'Configurações',
+    languageLabel: 'Idioma',
+    advancedSettings: 'Configurações avançadas',
+    openTechLab: 'Abrir laboratório técnico (Lab)',
+    addAudioFilesOption: 'Arquivos de áudio (MP3, WAV, FLAC)',
+    addPreparedFolderOption: 'Pasta preparada',
+    localEngineTitle: 'KANTOK Local Engine',
+    localEngineConnected: 'Conectado neste dispositivo',
+    localEnginePairingNeeded: 'Motor local detectado · Vincular biblioteca privada',
+    localEngineNotDetected: 'Não detectado em 127.0.0.1:47891',
+    localEngineCodePlaceholder: 'Código de 6 dígitos ou token',
+    localEngineConnectBtn: 'Vincular',
+    localEngineDisconnectBtn: 'Desvincular',
+    localEngineHint: 'Execute run_local_engine.py localmente para conectar sua biblioteca privada.',
   },
 };
 

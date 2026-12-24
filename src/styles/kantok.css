@@ -916,6 +916,163 @@ input[type='range'].k-slider::-webkit-slider-thumb {
   }
 }
 
+/* ==========================================================================
+   Unified Add Menu, Local Engine Pairing & Settings Drawer
+   ========================================================================== */
+.k-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.k-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 248px;
+  background: var(--k-surface-elevated);
+  border: 1px solid var(--k-border);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.k-dropdown-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--k-text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.k-dropdown-item:hover {
+  background: var(--k-surface-hover);
+}
+
+.k-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--k-success);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+}
+
+.k-engine-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--k-success);
+}
+
+.k-pairing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: var(--k-amber-soft);
+  border: 1px solid var(--k-border-strong);
+}
+
+.k-pairing-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--k-text);
+}
+
+.k-pairing-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.k-pairing-input {
+  width: 196px;
+  background: var(--k-bg);
+  border: 1px solid var(--k-border);
+  border-radius: 10px;
+  color: var(--k-text);
+  font-family: inherit;
+  font-size: 0.85rem;
+  padding: 8px 11px;
+  outline: none;
+}
+
+.k-pairing-input:focus {
+  border-color: var(--k-amber);
+}
+
+.k-settings-section {
+  background: var(--k-bg);
+  border: 1px solid var(--k-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.k-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.k-settings-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--k-text);
+}
+
+.k-settings-sub {
+  font-size: 0.78rem;
+  color: var(--k-text-secondary);
+}
+
+.k-advanced-toggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--k-text-secondary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.k-advanced-toggle:hover {
+  color: var(--k-text);
+}
+
 .k-option-card {
   background: var(--k-bg);
   border: 1px solid var(--k-border);

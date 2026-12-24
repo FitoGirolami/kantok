@@ -522,14 +522,22 @@ export default function App() {
   }, []);
 
   const handleLoadLocalDevPilot = useCallback(
-    async (packageFolder?: string, signal?: AbortSignal) => {
+    async (
+      packageFolder?: string,
+      signal?: AbortSignal,
+      preferRemoteLocalEngine?: boolean
+    ) => {
       const engine = engineRef.current;
       if (!engine) return;
       setErrorBanner(null);
       setLoadingTrack(true);
       setPrepStage('reading');
       try {
-        const parsed = await loadRockvoxFromLocalDevServer(packageFolder, signal);
+        const parsed = await loadRockvoxFromLocalDevServer(
+          packageFolder,
+          signal,
+          preferRemoteLocalEngine
+        );
         if (signal?.aborted) return;
 
         // Mostrar de inmediato metadatos, letras, melodía y estado SHA-256 mientras decodifica el audio
@@ -621,8 +629,8 @@ export default function App() {
         onSelectRockvoxFolder={(files) => void handleSelectRockvoxDirectory(files)}
         onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
         onSelectAudioFile={(file) => void handleUploadFile(file)}
-        onSelectLocalDevPilot={
-          import.meta.env.DEV ? (folder) => void handleLoadLocalDevPilot(folder) : undefined
+        onSelectLocalDevPilot={(folder, preferRemoteEngine) =>
+          void handleLoadLocalDevPilot(folder, undefined, preferRemoteEngine)
         }
         onDismissError={() => setErrorBanner(null)}
       />

@@ -11,6 +11,7 @@ import type {
   RockvoxMelodyData,
   RockvoxMelodyNote,
 } from '../types/rockvox';
+import { getLocalEngineUrl, getStoredEngineToken } from './localEngineClient';
 import { parseLrc } from './lrcParser';
 
 /**
@@ -86,18 +87,33 @@ async function computeFileSha256Hex(file: File): Promise<string> {
 }
 
 /**
- * Carga un paquete ROCKVOX servido localmente por el middleware de desarrollo Vite (/__local_pilot__/).
- * Solo opera en servidor local de desarrollo (import.meta.env.DEV); jamás sube ni empaqueta música en dist/.
+ * Carga un paquete ROCKVOX servido localmente por KANTOK Local Engine (127.0.0.1:47891, autorizado
+ * mediante Bearer Token desde https://kantok.app) o por el middleware de desarrollo Vite (/__local_pilot__/).
  */
 export async function loadRockvoxFromLocalDevServer(
   packageFolderName?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preferRemoteLocalEngine?: boolean
 ): Promise<ParsedRockvoxDirectory> {
+  const token = getStoredEngineToken();
+  const useLocalEngine = Boolean(
+    token && (preferRemoteLocalEngine ?? !import.meta.env.DEV)
+  );
+  const engineUrl = getLocalEngineUrl();
+  const headers: Record<string, string> = useLocalEngine && token ? { Authorization: `Bearer ${token}` } : {};
+  const fetchInit = (extra?: RequestInit): RequestInit => ({
+    ...(useLocalEngine ? { mode: 'cors' as const } : {}),
+    headers,
+    signal,
+    ...extra,
+  });
+
   let folder = packageFolderName;
   if (!folder) {
-    const listRes = await fetch('/__local_pilot__/list', { signal });
+    const listEndpoint = useLocalEngine ? `${engineUrl}/api/list` : '/__local_pilot__/list';
+    const listRes = await fetch(listEndpoint, fetchInit());
     if (!listRes.ok) {
-      throw new Error('No se encontró el servidor local de paquetes piloto.');
+      throw new Error('No se encontró el servidor local de paquetes KANTOK.');
     }
     const listJson = (await listRes.json()) as { packages: string[] };
     if (!listJson.packages || listJson.packages.length === 0) {
@@ -106,9 +122,12 @@ export async function loadRockvoxFromLocalDevServer(
     folder = listJson.packages[0];
   }
 
-  const base = `/__local_pilot__/${encodeURIComponent(folder)}`;
+  const base = useLocalEngine
+    ? `${engineUrl}/api/packages/${encodeURIComponent(folder)}`
+    : `/__local_pilot__/${encodeURIComponent(folder)}`;
+
   const fetchFile = async (relPath: string): Promise<File> => {
-    const res = await fetch(`${base}/${relPath}`, { signal });
+    const res = await fetch(`${base}/${relPath}`, fetchInit());
     if (!res.ok) {
       throw new Error(`No se pudo cargar activo local: ${relPath}`);
     }
@@ -117,7 +136,7 @@ export async function loadRockvoxFromLocalDevServer(
     return new File([blob], name, { type: blob.type });
   };
 
-  const manifestRes = await fetch(`${base}/manifest.json`, { signal });
+  const manifestRes = await fetch(`${base}/manifest.json`, fetchInit());
   if (!manifestRes.ok) throw new Error('No se encontró manifest.json en el paquete local.');
   const manifest = validateRockvoxManifest(await manifestRes.json());
 
@@ -144,7 +163,7 @@ export async function loadRockvoxFromLocalDevServer(
   }
 
   const lyricsRes = manifest.assets.lyricsJson
-    ? await fetch(`${base}/${manifest.assets.lyricsJson}`, { signal })
+    ? await fetch(`${base}/${manifest.assets.lyricsJson}`, fetchInit())
     : null;
   const lyrics: RockvoxLyricsData =
     lyricsRes && lyricsRes.ok
@@ -152,7 +171,7 @@ export async function loadRockvoxFromLocalDevServer(
       : { engine: 'none', averageConfidence: 0, lineCount: 0, lines: [] };
 
   const melRes = manifest.assets.melodyJson
-    ? await fetch(`${base}/${manifest.assets.melodyJson}`, { signal })
+    ? await fetch(`${base}/${manifest.assets.melodyJson}`, fetchInit())
     : null;
   const melody: RockvoxMelodyData =
     melRes && melRes.ok
@@ -169,21 +188,21 @@ export async function loadRockvoxFromLocalDevServer(
         };
 
   const chRes = manifest.assets.chordsJson
-    ? await fetch(`${base}/${manifest.assets.chordsJson}`, { signal })
+    ? await fetch(`${base}/${manifest.assets.chordsJson}`, fetchInit())
     : null;
   const chords: RockvoxChordsData | null =
     chRes && chRes.ok ? ((await chRes.json()) as RockvoxChordsData) : null;
 
   const beatsPath = (manifest.assets as Record<string, unknown>).beatsJson;
   const bRes =
-    typeof beatsPath === 'string' ? await fetch(`${base}/${beatsPath}`, { signal }) : null;
+    typeof beatsPath === 'string' ? await fetch(`${base}/${beatsPath}`, fetchInit()) : null;
   const beats: RockvoxBeatsData | null =
     bRes && bRes.ok ? ((await bRes.json()) as RockvoxBeatsData) : null;
 
   const vmPath = manifest.assets.vocalMatchJson ?? 'vocal_match.json';
   let vocalMatch: VocalMatchProfile | null = null;
   try {
-    const vmRes = await fetch(`${base}/${vmPath}`, { signal });
+    const vmRes = await fetch(`${base}/${vmPath}`, fetchInit());
     if (vmRes.ok) {
       vocalMatch = (await vmRes.json()) as VocalMatchProfile;
     }

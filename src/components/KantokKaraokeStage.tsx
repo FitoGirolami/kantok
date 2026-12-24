@@ -1,28 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  FileAudio,
+  FlaskConical,
   FolderOpen,
-  Play,
-  Pause,
-  Plus,
-  RotateCcw,
+  Headphones,
+  Link2,
+  Loader2,
+  Maximize2,
   Mic,
   MicOff,
-  Volume2,
-  Maximize2,
   Minimize2,
-  FlaskConical,
-  Sparkles,
-  Headphones,
-  AlertTriangle,
-  Search,
-  Loader2,
-  X,
   Music2,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  Unlink,
+  Volume2,
+  X,
+  AlertTriangle,
 } from 'lucide-react';
 import type { KantokLocale, KantokTranslations } from '../i18n/translations';
 import { findActiveLyricsIndex } from '../rockvox/lrcParser';
-import { fetchLocalDevLibrary, uploadAudioToLocalQueue } from '../rockvox/rockvoxLoader';
+import {
+  clearStoredEngineToken,
+  consumeUrlFragmentToken,
+  pairWithLocalEngine,
+  probeAndFetchHybridLibrary,
+  uploadAudioToHybridEngine,
+  type LocalEngineStatus,
+} from '../rockvox/localEngineClient';
 import type { SafetyStatus, TrackState } from '../types/audio';
 import type {
   LoadedRockvoxPackage,
@@ -63,7 +75,7 @@ interface KantokKaraokeStageProps {
   onSelectRockvoxFolder: (files: FileList) => void;
   onSelectDemoSong: () => void;
   onSelectAudioFile: (file: File) => void;
-  onSelectLocalDevPilot?: (packageFolder?: string) => void;
+  onSelectLocalDevPilot?: (packageFolder?: string, preferRemoteEngine?: boolean) => void;
   onDismissError: () => void;
 }
 
@@ -81,6 +93,15 @@ function formatDurationOptional(sec: number): string {
   const s = safe % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
+
+const INITIAL_ENGINE_STATUS: LocalEngineStatus = {
+  state: 'disconnected',
+  engineUrl: 'http://127.0.0.1:47891',
+  version: null,
+  readyCount: 0,
+  totalCount: 0,
+  queueStatus: null,
+};
 
 export function KantokKaraokeStage({
   locale,
@@ -118,50 +139,68 @@ export function KantokKaraokeStage({
     track.loaded ? 'karaoke' : 'library'
   );
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Estado reactivo de la biblioteca local (se actualiza en segundo plano sin recargar ni interrumpir audio)
+  // Estado híbrido del Motor Local KANTOK (funciona tanto en https://kantok.app como en localhost)
+  const [engineStatus, setEngineStatus] = useState<LocalEngineStatus>(INITIAL_ENGINE_STATUS);
   const [localLib, setLocalLib] = useState<LocalLibraryResponse | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [uploading, setUploading] = useState(false);
   const [libraryToast, setLibraryToast] = useState<string | null>(null);
 
+  // Vinculación segura por código de 6 dígitos
+  const [pairingCode, setPairingCode] = useState('');
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLParagraphElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const refreshLocalLibrary = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!showLocalDevPilot) return;
-      const data = await fetchLocalDevLibrary(signal);
-      if (!signal?.aborted && data) {
-        setLocalLib(data);
-      }
-    },
-    [showLocalDevPilot]
-  );
+  const refreshHybridLibrary = useCallback(async (signal?: AbortSignal) => {
+    const res = await probeAndFetchHybridLibrary(signal);
+    if (!signal?.aborted) {
+      setEngineStatus(res.status);
+      setLocalLib(res.library);
+    }
+  }, []);
 
-  // Sondeo continuo discreto cada 6 s en entorno local sin tocar AudioContext ni interrumpir reproducción
+  // 1. Consumir #local_token= al iniciar y sondear silenciosamente KANTOK Local Engine cada 6 s
   useEffect(() => {
-    if (!showLocalDevPilot) return;
+    consumeUrlFragmentToken();
     const controller = new AbortController();
-    void refreshLocalLibrary(controller.signal);
+    void refreshHybridLibrary(controller.signal);
     const poll = window.setInterval(() => {
-      void refreshLocalLibrary(controller.signal);
+      void refreshHybridLibrary(controller.signal);
     }, 6000);
     return () => {
       controller.abort();
       window.clearInterval(poll);
     };
-  }, [showLocalDevPilot, refreshLocalLibrary]);
+  }, [refreshHybridLibrary]);
 
   useEffect(() => {
     const el = folderInputRef.current as (HTMLInputElement & { webkitdirectory?: boolean }) | null;
     if (el) el.webkitdirectory = true;
   }, []);
 
-  // Si se autocargó una canción (por ejemplo ?pilot=1), entrar directo al modo karaoke
+  // Cerrar menú desplegable "Agregar canciones" al hacer clic fuera
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [addMenuOpen]);
+
   useEffect(() => {
     if (track.loaded && screen === 'library' && loading) {
       setScreen('karaoke');
@@ -219,7 +258,8 @@ export function KantokKaraokeStage({
   const readyCount =
     localLib?.queue.completed ?? allLocalSongs.filter((s) => s.status === 'ready').length;
   const totalCount = localLib?.queue.totalDetected ?? allLocalSongs.length;
-  const isLocalUploadReady = Boolean(showLocalDevPilot && localLib?.localUploadSupported);
+  const isConnectedLocal =
+    engineStatus.state === 'connected_engine' || engineStatus.state === 'connected_dev';
   const currentSongId = rockvoxPkg?.manifest.songId ?? null;
 
   const handleOpenReadySong = (song: LocalLibrarySong) => {
@@ -227,7 +267,7 @@ export function KantokKaraokeStage({
       return;
     }
     setScreen('karaoke');
-    onSelectLocalDevPilot(song.packageFolder);
+    onSelectLocalDevPilot(song.packageFolder, engineStatus.state === 'connected_engine');
   };
 
   const handleOpenDemo = () => {
@@ -239,18 +279,18 @@ export function KantokKaraokeStage({
     const list = Array.from(files);
     if (list.length === 0) return;
 
-    if (isLocalUploadReady) {
+    if (isConnectedLocal) {
       setUploading(true);
       setLibraryToast(null);
       let added = 0;
       let firstError: string | null = null;
       for (const file of list) {
-        const res = await uploadAudioToLocalQueue(file);
+        const res = await uploadAudioToHybridEngine(file, engineStatus.state);
         if (res.ok) added++;
         else if (!firstError) firstError = res.error || null;
       }
       setUploading(false);
-      await refreshLocalLibrary();
+      await refreshHybridLibrary();
       if (added > 0) setLibraryToast(`${added} · ${t.selectorAddedToQueue}`);
       else if (firstError) setLibraryToast(firstError);
       return;
@@ -262,6 +302,26 @@ export function KantokKaraokeStage({
       setScreen('karaoke');
       onSelectAudioFile(firstAudio);
     }
+  };
+
+  const handleSubmitPairing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pairingCode.trim()) return;
+    setPairingBusy(true);
+    setPairingError(null);
+    const res = await pairWithLocalEngine(pairingCode);
+    setPairingBusy(false);
+    if (res.ok) {
+      setPairingCode('');
+      await refreshHybridLibrary();
+    } else {
+      setPairingError(res.error || 'Error de vinculación.');
+    }
+  };
+
+  const handleUnlinkEngine = async () => {
+    clearStoredEngineToken();
+    await refreshHybridLibrary();
   };
 
   const demoMatchesSearch = useMemo(() => {
@@ -276,7 +336,7 @@ export function KantokKaraokeStage({
 
   return (
     <div className="kantok-app" ref={containerRef}>
-      {/* Barra superior definitiva */}
+      {/* Barra superior minimalista definitiva (Lab oculto dentro de Configuración avanzada) */}
       <header className="kantok-topbar">
         <div className="kantok-brand">
           <KantokLogo size={34} />
@@ -315,6 +375,13 @@ export function KantokKaraokeStage({
         </div>
 
         <div className="kantok-top-actions">
+          {engineStatus.state === 'connected_engine' && (
+            <span className="k-engine-badge" title={engineStatus.engineUrl}>
+              <span className="k-engine-dot" />
+              {t.localEngineTitle}
+            </span>
+          )}
+
           {screen === 'karaoke' && (
             <button
               type="button"
@@ -326,32 +393,19 @@ export function KantokKaraokeStage({
             </button>
           )}
 
-          <div className="k-lang-switch" role="group" aria-label="Language">
-            {(['es', 'en', 'pt'] as const).map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                className={locale === loc ? 'active' : ''}
-                onClick={() => onLocaleChange(loc)}
-              >
-                {loc.toUpperCase()}
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
-            className="k-btn k-btn-ghost"
-            onClick={onOpenLab}
-            title="Laboratorio técnico de diagnóstico"
+            className="k-btn k-btn-icon"
+            onClick={() => setSettingsOpen(true)}
+            title={t.settingsTitle}
+            aria-label={t.settingsTitle}
           >
-            <FlaskConical size={15} />
-            {t.labMode}
+            <Settings size={17} />
           </button>
         </div>
       </header>
 
-      {/* Inputs ocultos para importación inteligente */}
+      {/* Inputs ocultos unificados bajo "Agregar canciones" */}
       <input
         ref={audioInputRef}
         type="file"
@@ -381,7 +435,7 @@ export function KantokKaraokeStage({
       />
 
       {screen === 'library' ? (
-        /* VISTA PRINCIPAL DEFINITIVA: BIBLIOTECA MUSICAL DIRECTA */
+        /* VISTA PRINCIPAL DEFINITIVA: BIBLIOTECA MUSICAL LIMPIA */
         <main className="kantok-library-home">
           {errorBanner && (
             <div className="kantok-pill-notice warn" role="alert">
@@ -398,6 +452,41 @@ export function KantokKaraokeStage({
             </div>
           )}
 
+          {/* Barra discreta de vinculación autorizada cuando KANTOK Local Engine se detecta en 127.0.0.1 */}
+          {engineStatus.state === 'pairing_required' && (
+            <div className="k-pairing-bar">
+              <div className="k-pairing-info">
+                <Link2 size={16} color="#FFB343" />
+                <span>
+                  {t.localEnginePairingNeeded}
+                  {engineStatus.totalCount > 0 ? ` (${engineStatus.readyCount}/${engineStatus.totalCount})` : ''}
+                </span>
+              </div>
+              <form className="k-pairing-form" onSubmit={(e) => void handleSubmitPairing(e)}>
+                <input
+                  type="text"
+                  className="k-pairing-input"
+                  value={pairingCode}
+                  onChange={(e) => setPairingCode(e.target.value)}
+                  placeholder={t.localEngineCodePlaceholder}
+                  aria-label={t.localEngineCodePlaceholder}
+                />
+                <button
+                  type="submit"
+                  className="k-btn k-btn-amber"
+                  disabled={pairingBusy || !pairingCode.trim()}
+                >
+                  {pairingBusy ? <Loader2 size={14} className="k-spin" /> : t.localEngineConnectBtn}
+                </button>
+              </form>
+              {pairingError && (
+                <div style={{ width: '100%', fontSize: '0.78rem', color: '#fecaca' }}>
+                  {pairingError}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="k-home-header">
             <div className="k-home-title-group">
               <h1>{t.libraryTitle}</h1>
@@ -408,36 +497,51 @@ export function KantokKaraokeStage({
               )}
             </div>
 
+            {/* Botón único "Agregar canciones" (integra archivos de audio + carpeta preparada) */}
             <div className="k-home-actions">
-              <button
-                type="button"
-                className="k-btn k-btn-amber"
-                disabled={loading || uploading}
-                onClick={() => audioInputRef.current?.click()}
-              >
-                {uploading ? <Loader2 size={15} className="k-spin" /> : <Plus size={16} />}
-                {t.selectorAddSongs}
-              </button>
+              <div className="k-dropdown-wrap" ref={addMenuRef}>
+                <button
+                  type="button"
+                  className="k-btn k-btn-amber"
+                  disabled={loading || uploading}
+                  onClick={() => setAddMenuOpen((v) => !v)}
+                  aria-expanded={addMenuOpen}
+                  aria-haspopup="menu"
+                >
+                  {uploading ? <Loader2 size={15} className="k-spin" /> : <Plus size={16} />}
+                  {t.selectorAddSongs}
+                  <ChevronDown size={14} />
+                </button>
 
-              <button
-                type="button"
-                className="k-btn k-btn-ghost"
-                disabled={loading || uploading}
-                onClick={() => folderInputRef.current?.click()}
-              >
-                <FolderOpen size={15} />
-                {t.selectorPreparedFolder}
-              </button>
-
-              <button
-                type="button"
-                className="k-btn"
-                disabled={loading || uploading}
-                onClick={handleOpenDemo}
-              >
-                <Sparkles size={15} color="#FFB343" />
-                {t.selectorTryDemo}
-              </button>
+                {addMenuOpen && (
+                  <div className="k-dropdown-menu" role="menu">
+                    <button
+                      type="button"
+                      className="k-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        audioInputRef.current?.click();
+                      }}
+                    >
+                      <FileAudio size={15} color="#FFB343" />
+                      {t.addAudioFilesOption}
+                    </button>
+                    <button
+                      type="button"
+                      className="k-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        folderInputRef.current?.click();
+                      }}
+                    >
+                      <FolderOpen size={15} color="#A1A5B0" />
+                      {t.addPreparedFolderOption}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -469,7 +573,7 @@ export function KantokKaraokeStage({
             </div>
           )}
 
-          {/* Grilla directa de canciones */}
+          {/* Biblioteca musical limpia */}
           <div className="k-home-grid" role="list">
             {filteredSongs.map((song) => {
               const isReady = song.status === 'ready' && Boolean(song.packageFolder);
@@ -525,7 +629,7 @@ export function KantokKaraokeStage({
               );
             })}
 
-            {/* En la versión pública (sin biblioteca privada local), mostrar la Demo CC0 lista en la grilla */}
+            {/* En modo público sin motor local, mostrar únicamente la Demo CC0 lista en la biblioteca */}
             {allLocalSongs.length === 0 && demoMatchesSearch && (
               <div
                 role="listitem"
@@ -800,6 +904,132 @@ export function KantokKaraokeStage({
         </>
       )}
 
+      {/* Modal de Configuración (Idioma, KANTOK Local Engine y Configuración avanzada con Lab oculto) */}
+      {settingsOpen && (
+        <div
+          className="k-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.settingsTitle}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div className="k-modal" style={{ maxWidth: 480 }}>
+            <div className="k-modal-head">
+              <h2>{t.settingsTitle}</h2>
+              <button
+                type="button"
+                className="k-btn k-btn-ghost"
+                onClick={() => setSettingsOpen(false)}
+                aria-label={t.songModalClose}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Idioma */}
+            <div className="k-settings-section">
+              <div className="k-settings-row">
+                <span className="k-settings-label">{t.languageLabel}</span>
+                <div className="k-lang-switch" role="group" aria-label={t.languageLabel}>
+                  {(['es', 'en', 'pt'] as const).map((loc) => (
+                    <button
+                      key={loc}
+                      type="button"
+                      className={locale === loc ? 'active' : ''}
+                      onClick={() => onLocaleChange(loc)}
+                    >
+                      {loc.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* KANTOK Local Engine */}
+            <div className="k-settings-section">
+              <div className="k-settings-row">
+                <div>
+                  <div className="k-settings-label">{t.localEngineTitle}</div>
+                  <div className="k-settings-sub">
+                    {engineStatus.state === 'connected_engine'
+                      ? `${t.localEngineConnected} · ${readyCount}/${totalCount}`
+                      : engineStatus.state === 'connected_dev'
+                        ? `${t.localEngineConnected} (dev) · ${readyCount}/${totalCount}`
+                        : engineStatus.state === 'pairing_required'
+                          ? t.localEnginePairingNeeded
+                          : t.localEngineNotDetected}
+                  </div>
+                </div>
+                {engineStatus.state === 'connected_engine' && (
+                  <button
+                    type="button"
+                    className="k-btn k-btn-ghost"
+                    onClick={() => void handleUnlinkEngine()}
+                  >
+                    <Unlink size={14} />
+                    {t.localEngineDisconnectBtn}
+                  </button>
+                )}
+              </div>
+
+              {engineStatus.state === 'pairing_required' && (
+                <form className="k-pairing-form" onSubmit={(e) => void handleSubmitPairing(e)}>
+                  <input
+                    type="text"
+                    className="k-pairing-input"
+                    style={{ flex: 1 }}
+                    value={pairingCode}
+                    onChange={(e) => setPairingCode(e.target.value)}
+                    placeholder={t.localEngineCodePlaceholder}
+                  />
+                  <button
+                    type="submit"
+                    className="k-btn k-btn-amber"
+                    disabled={pairingBusy || !pairingCode.trim()}
+                  >
+                    {t.localEngineConnectBtn}
+                  </button>
+                </form>
+              )}
+
+              {engineStatus.state === 'disconnected' && (
+                <div className="k-settings-sub">{t.localEngineHint}</div>
+              )}
+            </div>
+
+            {/* Configuración avanzada (oculta Lab fuera de la interfaz principal) */}
+            <div className="k-settings-section">
+              <button
+                type="button"
+                className="k-advanced-toggle"
+                onClick={() => setAdvancedOpen((v) => !v)}
+                aria-expanded={advancedOpen}
+              >
+                <span>{t.advancedSettings}</span>
+                {advancedOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              </button>
+
+              {advancedOpen && (
+                <button
+                  type="button"
+                  className="k-btn"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    onOpenLab();
+                  }}
+                >
+                  <FlaskConical size={15} color="#FFB343" />
+                  {t.openTechLab}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <SongPickerModal
         open={pickerOpen}
         t={t}
@@ -818,9 +1048,9 @@ export function KantokKaraokeStage({
         }}
         onSelectLocalDevPilot={
           onSelectLocalDevPilot
-            ? (folder) => {
+            ? (folder, preferRemote) => {
                 setScreen('karaoke');
-                onSelectLocalDevPilot(folder);
+                onSelectLocalDevPilot(folder, preferRemote);
               }
             : undefined
         }
