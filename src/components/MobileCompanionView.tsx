@@ -234,6 +234,22 @@ export function MobileCompanionView() {
 
       pc.ontrack = (ev) => {
         if (ev.track.kind === 'audio') {
+          // Optimización WebRTC de baja latencia mediante jitterBufferTarget (W3C) y playoutDelayHint
+          const rx = ev.receiver as RTCRtpReceiver & {
+            jitterBufferTarget?: number | null;
+            playoutDelayHint?: number;
+          };
+          try {
+            if (rx && 'jitterBufferTarget' in rx) {
+              rx.jitterBufferTarget = 15; // objetivo 15 ms en red Wi-Fi LAN
+            }
+            if (rx && 'playoutDelayHint' in rx) {
+              rx.playoutDelayHint = 0.015;
+            }
+          } catch {
+            // Navegador sin soporte para jitterBufferTarget
+          }
+
           if (!receivedTracksRef.current.some((t) => t.id === ev.track.id)) {
             receivedTracksRef.current.push(ev.track);
           }

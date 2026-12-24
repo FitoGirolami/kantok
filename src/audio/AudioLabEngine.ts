@@ -72,8 +72,11 @@ export class AudioLabEngine {
   private micGain: GainNode | null = null;
   private micAnalyser: AnalyserNode | null = null;
 
-  // Rama vocal de monitorización con limitador
+  // Rama vocal de monitorización con limitador (estándar + bypass sin lookahead en Modo Live)
   private vocalLimiter: DynamicsCompressorNode | null = null;
+  private vocalStdLimiterGain: GainNode | null = null;
+  private vocalLiveBypassGain: GainNode | null = null;
+  private vocalOutSum: GainNode | null = null;
   private monitorGain: GainNode | null = null;
 
   // Derivación dual independiente para KANTOK Remote Monitor (WebRTC LAN experimental)
@@ -270,6 +273,13 @@ export class AudioLabEngine {
     this.vocalLimiter.attack.value = 0.003;
     this.vocalLimiter.release.value = 0.1;
 
+    this.vocalStdLimiterGain = this.ctx.createGain();
+    this.vocalStdLimiterGain.gain.value = 1;
+    this.vocalLiveBypassGain = this.ctx.createGain();
+    this.vocalLiveBypassGain.gain.value = 0;
+    this.vocalOutSum = this.ctx.createGain();
+    this.vocalOutSum.gain.value = 1;
+
     this.monitorGain = this.ctx.createGain();
     this.monitorGain.gain.value = 0; // SIEMPRE apagado por defecto para prevenir acoples
 
@@ -290,11 +300,18 @@ export class AudioLabEngine {
     // Rama A (Original Dry directa sin corrección ni efectos)
     this.vocalChainInput.connect(this.dryAbGain);
     this.dryAbGain.connect(this.vocalLimiter);
+    this.dryAbGain.connect(this.vocalLiveBypassGain);
 
-    // Conectar salida procesada al limitador -> monitorización -> bus master
+    // Rama B procesada -> limitador estándar (Estudio) o bypass directo (Modo Live ya limitado en 0 ms)
     this.vocalMatchChain.output.connect(this.processedAbGain);
     this.processedAbGain.connect(this.vocalLimiter);
-    this.vocalLimiter.connect(this.monitorGain);
+    this.processedAbGain.connect(this.vocalLiveBypassGain);
+
+    this.vocalLimiter.connect(this.vocalStdLimiterGain);
+    this.vocalStdLimiterGain.connect(this.vocalOutSum);
+    this.vocalLiveBypassGain.connect(this.vocalOutSum);
+
+    this.vocalOutSum.connect(this.monitorGain);
     this.monitorGain.connect(this.masterLimiter);
 
     // Cargar AudioWorklets (análisis f0 + corrector TD-PSOLA KANTOK)
@@ -692,6 +709,7 @@ export class AudioLabEngine {
       octaveAdapt: this.kantokPitchConfig.octaveAdapt,
       formantPreserve: this.kantokPitchConfig.formantPreserve,
       noiseGateDb: this.kantokPitchConfig.noiseGateDb,
+      liveMode: Boolean(this.kantokPitchConfig.liveMode),
     });
   }
 
@@ -701,11 +719,18 @@ export class AudioLabEngine {
     const isOriginal = this.kantokFxConfig.abMode === 'original';
     this.dryAbGain.gain.setTargetAtTime(isOriginal ? 1.0 : 0.0, now, 0.01);
     this.processedAbGain.gain.setTargetAtTime(isOriginal ? 0.0 : 1.0, now, 0.01);
+
+    const isLive = Boolean(this.kantokFxConfig.liveMode || this.kantokPitchConfig.liveMode);
+    if (this.vocalStdLimiterGain && this.vocalLiveBypassGain) {
+      this.vocalStdLimiterGain.gain.setTargetAtTime(isLive ? 0.0 : 1.0, now, 0.01);
+      this.vocalLiveBypassGain.gain.setTargetAtTime(isLive ? 1.0 : 0.0, now, 0.01);
+    }
   }
 
   public setKantokPitchConfig(patch: Partial<KantokPitchConfig>): void {
     this.kantokPitchConfig = { ...this.kantokPitchConfig, ...patch };
     this.syncKantokWorkletConfig();
+    this.applyAbRouting();
   }
 
   public setKantokFxConfig(patch: Partial<KantokVoiceFxConfig>): void {
@@ -1308,7 +1333,7 @@ export class AudioLabEngine {
     const ctx = await this.ensureContext(true);
     if (!this.remoteVoiceDest) {
       this.remoteVoiceDest = ctx.createMediaStreamDestination();
-      this.vocalLimiter?.connect(this.remoteVoiceDest);
+      (this.vocalOutSum ?? this.vocalLimiter)?.connect(this.remoteVoiceDest);
     }
     if (!this.remoteMusicDest) {
       this.remoteMusicDest = ctx.createMediaStreamDestination();

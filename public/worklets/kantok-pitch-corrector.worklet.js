@@ -12,12 +12,22 @@
 
 const BUF_SIZE = 4096;
 const BUF_MASK = BUF_SIZE - 1;
-const YIN_WINDOW = 1024;
-const YIN_HOP = 256;
-const ANALYSIS_DELAY = 680;
-const OUT_CENTER = 680;
-const MAX_HALF_W = 660;
-const TOTAL_ALGO_DELAY = ANALYSIS_DELAY + OUT_CENTER;
+const STD_PROFILE = {
+  yinWindow: 1024,
+  yinHop: 256,
+  analysisDelay: 680,
+  outCenter: 680,
+  maxHalfW: 660,
+  minFreq: 73,
+};
+const LIVE_PROFILE = {
+  yinWindow: 1024, // Mira hacia atrás en inBuf (0 ms extra de retardo de salida), cubre hasta ~95 Hz
+  yinHop: 128, // Actualización f0 cada 1 quantum (2.67 ms @ 48 kHz)
+  analysisDelay: 320,
+  outCenter: 320,
+  maxHalfW: 308,
+  minFreq: 95,
+};
 
 const SCALE_INTERVALS = {
   minor: [0, 2, 3, 5, 7, 8, 10],
@@ -62,6 +72,16 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     this.noiseGateDb = -48;
     this.minRms = Math.pow(10, this.noiseGateDb / 20);
 
+    // Perfil de ventana DSP activo (Standard 28.33 ms vs Live 12.00 ms @ 48 kHz)
+    this.liveMode = false;
+    this.yinWindow = STD_PROFILE.yinWindow;
+    this.yinHop = STD_PROFILE.yinHop;
+    this.analysisDelay = STD_PROFILE.analysisDelay;
+    this.outCenter = STD_PROFILE.outCenter;
+    this.maxHalfW = STD_PROFILE.maxHalfW;
+    this.minFreq = STD_PROFILE.minFreq;
+    this.totalAlgoDelay = this.analysisDelay + this.outCenter;
+
     // Referencia melódica externa (melody.json)
     this.melodyMidi = null;
     this.melodyConfidence = 0;
@@ -70,8 +90,8 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     this.inBuf = new Float32Array(BUF_SIZE);
     this.outBuf = new Float32Array(BUF_SIZE);
     this.normBuf = new Float32Array(BUF_SIZE);
-    this.yinFrame = new Float32Array(YIN_WINDOW >> 1);
-    this.yinBuf = new Float32Array(YIN_WINDOW >> 1);
+    this.yinFrame = new Float32Array(STD_PROFILE.yinWindow >> 1);
+    this.yinBuf = new Float32Array(STD_PROFILE.yinWindow >> 1);
 
     this.writePos = 0;
     this.samplesSinceYin = 0;
@@ -117,11 +137,32 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
           this.noiseGateDb = Math.max(-72, Math.min(-20, msg.noiseGateDb));
           this.minRms = Math.pow(10, this.noiseGateDb / 20);
         }
+        if (typeof msg.liveMode === 'boolean' && msg.liveMode !== this.liveMode) {
+          this.applyLatencyProfile(msg.liveMode);
+        }
       } else if (msg.type === 'melody') {
         this.melodyMidi = typeof msg.midiNote === 'number' ? msg.midiNote : null;
         this.melodyConfidence = typeof msg.confidence === 'number' ? msg.confidence : 0;
       }
     };
+  }
+
+  applyLatencyProfile(live) {
+    this.liveMode = Boolean(live);
+    const p = this.liveMode ? LIVE_PROFILE : STD_PROFILE;
+    this.yinWindow = p.yinWindow;
+    this.yinHop = p.yinHop;
+    this.analysisDelay = p.analysisDelay;
+    this.outCenter = p.outCenter;
+    this.maxHalfW = p.maxHalfW;
+    this.minFreq = p.minFreq;
+    this.totalAlgoDelay = p.analysisDelay + p.outCenter;
+    // Limpiar acumuladores PSOLA para evitar artefactos al cambiar de ventana
+    this.outBuf.fill(0);
+    this.normBuf.fill(0);
+    this.lastEpochPos = 0;
+    this.synthCountdown = 0;
+    this.samplesSinceYin = 0;
   }
 
   setScale(key, scaleId) {
@@ -153,8 +194,8 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
 
   detectYinFast() {
     // Submuestreo 2x para reducir 4x la carga de CPU en el hilo de AudioWorklet
-    const start = this.writePos - YIN_WINDOW;
-    const dsLen = YIN_WINDOW >> 1;
+    const start = this.writePos - this.yinWindow;
+    const dsLen = this.yinWindow >> 1;
     const dsRate = sampleRate * 0.5;
     let sumSq = 0;
     for (let i = 0; i < dsLen; i++) {
@@ -169,7 +210,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
 
     const halfN = dsLen >> 1;
     const minLag = Math.max(2, Math.floor(dsRate / 950));
-    const maxLag = Math.min(halfN - 1, Math.ceil(dsRate / 73));
+    const maxLag = Math.min(halfN - 1, Math.ceil(dsRate / this.minFreq));
     if (maxLag <= minLag) return { freq: null, clarity: 0 };
 
     const yin = this.yinBuf;
@@ -220,13 +261,13 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
 
     const freq = dsRate / betterTau;
     const clarity = Math.max(0, Math.min(1, 1 - yin[tauEst]));
-    if (!Number.isFinite(freq) || freq < 73 || freq > 950) return { freq: null, clarity: 0 };
+    if (!Number.isFinite(freq) || freq < this.minFreq || freq > 950) return { freq: null, clarity: 0 };
     return { freq, clarity };
   }
 
   runPitchAnalysis() {
     const est = this.detectYinFast();
-    const hopSec = YIN_HOP / sampleRate;
+    const hopSec = this.yinHop / sampleRate;
 
     if (est.freq === null || est.clarity < 0.84) {
       this.currentFreqHz = null;
@@ -245,7 +286,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     }
 
     this.currentFreqHz = freq;
-    const rawPeriod = Math.max(48, Math.min(MAX_HALF_W, sampleRate / freq));
+    const rawPeriod = Math.max(48, Math.min(this.maxHalfW, sampleRate / freq));
     this.smoothedPeriod = this.smoothedPeriod * 0.65 + rawPeriod * 0.35;
 
     const detectedMidi = 69 + 12 * Math.log2(freq / 440);
@@ -300,9 +341,9 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
   }
 
   placePsolaGrain(outWriteBase, fracOffset) {
-    const T0 = Math.max(48, Math.min(MAX_HALF_W, this.smoothedPeriod));
-    const halfW = Math.min(MAX_HALF_W, Math.round(T0));
-    const readCenter = this.writePos - ANALYSIS_DELAY;
+    const T0 = Math.max(48, Math.min(this.maxHalfW, this.smoothedPeriod));
+    const halfW = Math.min(this.maxHalfW, Math.round(T0));
+    const readCenter = this.writePos - this.analysisDelay;
 
     if (this.lastEpochPos === 0 || Math.abs(readCenter - this.lastEpochPos) > T0 * 3) {
       this.lastEpochPos = readCenter;
@@ -333,7 +374,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     }
     this.lastEpochPos = exactEpoch;
 
-    const outCenter = outWriteBase + OUT_CENTER;
+    const outCenter = outWriteBase + this.outCenter;
 
     if (this.formantPreserve) {
       for (let k = -halfW; k <= halfW; k++) {
@@ -381,15 +422,15 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
       this.inBuf[this.writePos & BUF_MASK] = x;
 
       this.samplesSinceYin++;
-      if (this.totalSamples >= YIN_WINDOW && this.samplesSinceYin >= YIN_HOP) {
+      if (this.totalSamples >= this.yinWindow && this.samplesSinceYin >= this.yinHop) {
         this.samplesSinceYin = 0;
         this.runPitchAnalysis();
       }
 
-      if (this.totalSamples >= TOTAL_ALGO_DELAY) {
+      if (this.totalSamples >= this.totalAlgoDelay) {
         if (this.synthCountdown <= 0) {
           this.placePsolaGrain(this.writePos, -this.synthCountdown);
-          const T0 = Math.max(48, Math.min(MAX_HALF_W, this.smoothedPeriod));
+          const T0 = Math.max(48, Math.min(this.maxHalfW, this.smoothedPeriod));
           const T1 = Math.max(32, T0 / this.smoothedRatio);
           this.synthCountdown += T1;
         }
@@ -402,7 +443,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
       this.outBuf[outIdx] = 0;
       this.normBuf[outIdx] = 0;
 
-      const dryAligned = this.inBuf[(this.writePos - TOTAL_ALGO_DELAY) & BUF_MASK];
+      const dryAligned = this.inBuf[(this.writePos - this.totalAlgoDelay) & BUF_MASK];
 
       const wantPsola =
         isEffectActive &&
@@ -446,7 +487,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
         unvoicedBypass: this.currentFreqHz === null,
         bypassed: !isEffectActive,
         algorithmicLatencyMs: isEffectActive
-          ? Number(((TOTAL_ALGO_DELAY / sampleRate) * 1000).toFixed(2))
+          ? Number(((this.totalAlgoDelay / sampleRate) * 1000).toFixed(2))
           : 0,
         referenceSource: this.lastRefSource,
       });

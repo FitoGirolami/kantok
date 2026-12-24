@@ -26,7 +26,25 @@ function createSoftTubeCurve(drive: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-/** Genera una respuesta al impulso (IR) estéreo de sala/estudio 100% original (CC0). */
+function createZeroLatencySafetyCurve(): Float32Array<ArrayBuffer> {
+  // Curva soft-knee brickwall a -0.8 dBFS (0.00 ms de lookahead, sin oversampling)
+  const samples = 2048;
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  const ceiling = 0.912; // ~ -0.8 dBFS
+  const kneeStart = 0.65;
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / (samples - 1) - 1;
+    const ax = Math.abs(x);
+    if (ax <= kneeStart) {
+      curve[i] = x;
+    } else {
+      const excess = (ax - kneeStart) / (1 - kneeStart);
+      const shaped = kneeStart + (ceiling - kneeStart) * Math.tanh(excess * 1.85);
+      curve[i] = Math.sign(x) * Math.min(ceiling, shaped);
+    }
+  }
+  return curve;
+}
 function createStudioReverbImpulse(
   ctx: AudioContext,
   decaySec = 1.4,
@@ -93,8 +111,11 @@ export class VocalMatchChain {
   private readonly delayTone: BiquadFilterNode;
   private readonly delayFeedback: GainNode;
 
-  // Limitador de salida de la cadena vocal
+  // Limitador de salida de la cadena vocal (estándar con lookahead + rama Live 0 ms)
   private readonly outLimiter: DynamicsCompressorNode;
+  private readonly stdOutGain: GainNode;
+  private readonly liveSoftLimiter: WaveShaperNode;
+  private readonly liveOutGain: GainNode;
 
   private profile: VocalMatchProfile = createDefaultRockVocalMatchProfile();
   private fxConfig: KantokVoiceFxConfig = {
@@ -103,6 +124,7 @@ export class VocalMatchChain {
     reverbAmount: 24,
     compressionAmount: 55,
     abMode: 'processed',
+    liveMode: false,
   };
 
   constructor(ctx: AudioContext) {
@@ -180,13 +202,23 @@ export class VocalMatchChain {
     this.delayFeedback = ctx.createGain();
     this.delayFeedback.gain.value = 0.15;
 
-    // Limitador de salida
+    // Limitador de salida estándar (6 ms lookahead en Blink) + rama Live de 0.00 ms
     this.outLimiter = ctx.createDynamicsCompressor();
     this.outLimiter.threshold.value = -3;
     this.outLimiter.knee.value = 4;
     this.outLimiter.ratio.value = 12;
     this.outLimiter.attack.value = 0.002;
     this.outLimiter.release.value = 0.07;
+
+    this.stdOutGain = ctx.createGain();
+    this.stdOutGain.gain.value = 1;
+
+    this.liveSoftLimiter = ctx.createWaveShaper();
+    this.liveSoftLimiter.oversample = 'none'; // 0.00 ms de latencia
+    this.liveSoftLimiter.curve = createZeroLatencySafetyCurve();
+
+    this.liveOutGain = ctx.createGain();
+    this.liveOutGain.gain.value = 0;
 
     // Conexiones de la cadena principal
     this.input.connect(this.highPass);
@@ -196,6 +228,8 @@ export class VocalMatchChain {
     this.eqPresence.connect(this.eqAir);
     this.eqAir.connect(this.sibilanceAnalyser);
     this.eqAir.connect(this.deEsserFilter);
+
+    // Rama A (Estudio estándar): compresor + saturación 2x + reverb/delay + limitador
     this.deEsserFilter.connect(this.compressor);
 
     // Rama paralela de saturación
@@ -205,7 +239,7 @@ export class VocalMatchChain {
     this.satDryGain.connect(this.postSatSum);
     this.satWetGain.connect(this.postSatSum);
 
-    // Envío directo + Reverb + Delay -> Limitador -> Salida
+    // Envío directo + Reverb + Delay -> Limitador -> Salida estándar
     this.postSatSum.connect(this.outLimiter);
 
     this.postSatSum.connect(this.reverbSend);
@@ -220,7 +254,13 @@ export class VocalMatchChain {
     this.delayTone.connect(this.delayFeedback);
     this.delayFeedback.connect(this.delayNode);
 
-    this.outLimiter.connect(this.output);
+    this.outLimiter.connect(this.stdOutGain);
+    this.stdOutGain.connect(this.output);
+
+    // Rama B (Modo Live ultrabaja latencia): HPF + EQ 4 bandas + De-Esser -> Soft-Limiter 0 ms -> Salida
+    this.deEsserFilter.connect(this.liveSoftLimiter);
+    this.liveSoftLimiter.connect(this.liveOutGain);
+    this.liveOutGain.connect(this.output);
 
     this.applyParameters();
   }
@@ -275,9 +315,17 @@ export class VocalMatchChain {
     this.reverbSend.gain.setTargetAtTime(revGain, now, 0.03);
 
     // 5. Delay corto sutil (activado con Vocal Match + reverb)
+    const isLive = Boolean(this.fxConfig.liveMode);
     this.delayNode.delayTime.setTargetAtTime(t.delayTimeMs / 1000, now, 0.04);
-    const delayGain = matchAmt * t.delayWet * (0.4 + revCtrl * 0.6);
+    const delayGain = isLive ? 0 : matchAmt * t.delayWet * (0.4 + revCtrl * 0.6);
     this.delaySend.gain.setTargetAtTime(delayGain, now, 0.03);
+
+    // En modo Live se silencian los envíos de reverb/delay y se usa la rama 0 ms (ahorra ~13.5 ms)
+    if (isLive) {
+      this.reverbSend.gain.setTargetAtTime(0, now, 0.015);
+    }
+    this.stdOutGain.gain.setTargetAtTime(isLive ? 0 : 1, now, 0.01);
+    this.liveOutGain.gain.setTargetAtTime(isLive ? 1 : 0, now, 0.01);
   }
 
   /**

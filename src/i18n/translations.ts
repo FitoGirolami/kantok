@@ -19,6 +19,7 @@ export interface KantokTranslations {
   voicePresetLabel: string;
   presetNatural: string;
   presetStudio: string;
+  presetLive: string;
   presetIntense: string;
   guideVocal: string;
   guideOn: string;
@@ -118,6 +119,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     voicePresetLabel: 'Voz',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
+    presetLive: 'Live',
     presetIntense: 'Intensa',
     guideVocal: 'Voz guía',
     guideOn: 'Activa',
@@ -226,6 +228,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     voicePresetLabel: 'Voice',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
+    presetLive: 'Live',
     presetIntense: 'Intense',
     guideVocal: 'Guide vocal',
     guideOn: 'On',
@@ -333,6 +336,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     voicePresetLabel: 'Voz',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
+    presetLive: 'Live',
     presetIntense: 'Intensa',
     guideVocal: 'Voz guia',
     guideOn: 'Ativa',

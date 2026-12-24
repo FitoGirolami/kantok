@@ -22,12 +22,22 @@ import type {
 
 const BUF_SIZE = 4096;
 const BUF_MASK = BUF_SIZE - 1;
-const YIN_WINDOW = 1024;
-const YIN_HOP = 256; // 5.33 ms @ 48 kHz
-const ANALYSIS_DELAY = 680; // Lookback suficiente para voces graves hasta ~75 Hz
-const OUT_CENTER = 680; // Centro fijo de síntesis para latencia constante
-const MAX_HALF_W = 660;
-const TOTAL_ALGO_DELAY = ANALYSIS_DELAY + OUT_CENTER; // 1360 muestras (~28.3 ms @ 48 kHz)
+const STD_PROFILE = {
+  yinWindow: 1024,
+  yinHop: 256, // 5.33 ms @ 48 kHz
+  analysisDelay: 680, // Lookback para voces graves hasta ~73 Hz
+  outCenter: 680,
+  maxHalfW: 660,
+  minFreq: 73,
+};
+const LIVE_PROFILE = {
+  yinWindow: 1024, // Mira hacia atrás en inBuf (0 ms extra de salida) para detectar hasta ~95 Hz (G2)
+  yinHop: 128, // 2.67 ms @ 48 kHz (1 quantum)
+  analysisDelay: 320, // Lookback optimizado para escenario (640 muestras = 13.33 ms @ 48 kHz)
+  outCenter: 320,
+  maxHalfW: 308,
+  minFreq: 95,
+};
 
 export interface TargetMelodyHint {
   midiNote: number | null;
@@ -41,8 +51,16 @@ export class KantokPitchCorrector {
   private readonly inBuf = new Float32Array(BUF_SIZE);
   private readonly outBuf = new Float32Array(BUF_SIZE);
   private readonly normBuf = new Float32Array(BUF_SIZE);
-  private readonly yinFrameDown = new Float32Array(YIN_WINDOW >> 1);
-  private readonly yinScratch = new Float32Array(YIN_WINDOW >> 1);
+  private yinFrameDown = new Float32Array(STD_PROFILE.yinWindow >> 1);
+  private yinScratch = new Float32Array(STD_PROFILE.yinWindow >> 1);
+
+  private yinWindow = STD_PROFILE.yinWindow;
+  private yinHop = STD_PROFILE.yinHop;
+  private analysisDelay = STD_PROFILE.analysisDelay;
+  private outCenter = STD_PROFILE.outCenter;
+  private maxHalfW = STD_PROFILE.maxHalfW;
+  private minFreq = STD_PROFILE.minFreq;
+  private totalAlgoDelay = STD_PROFILE.analysisDelay + STD_PROFILE.outCenter;
 
   private writePos = 0;
   private samplesSinceYin = 0;
@@ -80,20 +98,47 @@ export class KantokPitchCorrector {
       formantPreserve: true,
       noiseGateDb: -48,
       latencyCompensationMs: 0,
+      liveMode: false,
       ...initialConfig,
     };
+    if (this.config.liveMode) {
+      this.applyLatencyProfile(true);
+    }
+  }
+
+  private applyLatencyProfile(live: boolean): void {
+    const p = live ? LIVE_PROFILE : STD_PROFILE;
+    this.yinWindow = p.yinWindow;
+    this.yinHop = p.yinHop;
+    this.analysisDelay = p.analysisDelay;
+    this.outCenter = p.outCenter;
+    this.maxHalfW = p.maxHalfW;
+    this.minFreq = p.minFreq;
+    this.totalAlgoDelay = p.analysisDelay + p.outCenter;
+    this.yinFrameDown = new Float32Array(p.yinWindow >> 1);
+    this.yinScratch = new Float32Array(p.yinWindow >> 1);
+    this.outBuf.fill(0);
+    this.normBuf.fill(0);
+    this.lastEpochPos = 0;
+    this.synthCountdown = 0;
+    this.samplesSinceYin = 0;
   }
 
   public getAlgorithmicLatencySamples(): number {
-    return TOTAL_ALGO_DELAY;
+    return this.totalAlgoDelay;
   }
 
   public getAlgorithmicLatencyMs(): number {
-    return Number(((TOTAL_ALGO_DELAY / this.sampleRate) * 1000).toFixed(2));
+    return Number(((this.totalAlgoDelay / this.sampleRate) * 1000).toFixed(2));
   }
 
   public updateConfig(patch: Partial<KantokPitchConfig>): void {
+    const prevLive = Boolean(this.config.liveMode);
     this.config = { ...this.config, ...patch };
+    const nextLive = Boolean(this.config.liveMode);
+    if (nextLive !== prevLive) {
+      this.applyLatencyProfile(nextLive);
+    }
   }
 
   public setMelodyHint(midiNote: number | null, confidence = 1.0): void {
@@ -152,8 +197,8 @@ export class KantokPitchCorrector {
 
   private runPitchAnalysis(): void {
     // Submuestreo 2x con filtro anti-aliasing simple (media de pares) -> 4x menos CPU en YIN
-    const start = this.writePos - YIN_WINDOW;
-    const halfWin = YIN_WINDOW >> 1;
+    const start = this.writePos - this.yinWindow;
+    const halfWin = this.yinWindow >> 1;
     for (let i = 0; i < halfWin; i++) {
       const a = this.inBuf[(start + i * 2) & BUF_MASK];
       const b = this.inBuf[(start + i * 2 + 1) & BUF_MASK];
@@ -166,14 +211,14 @@ export class KantokPitchCorrector {
       {
         sampleRate: this.sampleRate * 0.5,
         threshold: 0.14,
-        minFreq: 73,
+        minFreq: this.minFreq,
         maxFreq: 950,
         minRms,
       },
       this.yinScratch
     );
 
-    const hopSec = YIN_HOP / this.sampleRate;
+    const hopSec = this.yinHop / this.sampleRate;
 
     // Tratamiento diferenciado de consonantes, respiraciones y tramos sin voz (clarity < 0.84)
     if (est.frequency === null || est.clarity < 0.84) {
@@ -198,7 +243,7 @@ export class KantokPitchCorrector {
     }
 
     this.currentFreqHz = freq;
-    const rawPeriod = Math.max(48, Math.min(MAX_HALF_W, this.sampleRate / freq));
+    const rawPeriod = Math.max(48, Math.min(this.maxHalfW, this.sampleRate / freq));
     this.smoothedPeriod = this.smoothedPeriod * 0.65 + rawPeriod * 0.35;
 
     const detectedMidi = frequencyToMidiFloat(freq);
@@ -249,9 +294,9 @@ export class KantokPitchCorrector {
   }
 
   private placePsolaGrain(outWriteBase: number, fracOffset: number): void {
-    const T0 = Math.max(48, Math.min(MAX_HALF_W, this.smoothedPeriod));
-    const halfW = Math.min(MAX_HALF_W, Math.round(T0));
-    const readCenter = this.writePos - ANALYSIS_DELAY;
+    const T0 = Math.max(48, Math.min(this.maxHalfW, this.smoothedPeriod));
+    const halfW = Math.min(this.maxHalfW, Math.round(T0));
+    const readCenter = this.writePos - this.analysisDelay;
 
     // Alinear época con la marca de pitch anterior para coherencia de fase sin jitter
     if (this.lastEpochPos === 0 || Math.abs(readCenter - this.lastEpochPos) > T0 * 3) {
@@ -285,7 +330,7 @@ export class KantokPitchCorrector {
     }
     this.lastEpochPos = exactEpoch;
 
-    const outCenter = outWriteBase + OUT_CENTER;
+    const outCenter = outWriteBase + this.outCenter;
 
     if (this.config.formantPreserve) {
       // TD-PSOLA sub-muestra: preserva formantes manteniendo el paso temporal 1:1 dentro del grano
@@ -329,19 +374,19 @@ export class KantokPitchCorrector {
       const x = input[i];
       this.inBuf[this.writePos & BUF_MASK] = x;
 
-      // Análisis f0 periódico cada YIN_HOP muestras
+      // Análisis f0 periódico cada yinHop muestras
       this.samplesSinceYin++;
-      if (this.totalSamples >= YIN_WINDOW && this.samplesSinceYin >= YIN_HOP) {
+      if (this.totalSamples >= this.yinWindow && this.samplesSinceYin >= this.yinHop) {
         this.samplesSinceYin = 0;
         this.runPitchAnalysis();
       }
 
       // Generación de granos TD-PSOLA sincronizados con T1 = T0 / ratio (precisión sub-muestra)
-      if (this.totalSamples >= TOTAL_ALGO_DELAY) {
+      if (this.totalSamples >= this.totalAlgoDelay) {
         if (this.synthCountdown <= 0) {
           const fracOffset = -this.synthCountdown;
           this.placePsolaGrain(this.writePos, fracOffset);
-          const T0 = Math.max(48, Math.min(MAX_HALF_W, this.smoothedPeriod));
+          const T0 = Math.max(48, Math.min(this.maxHalfW, this.smoothedPeriod));
           const T1 = Math.max(32, T0 / this.smoothedRatio);
           this.synthCountdown += T1;
         }
@@ -356,7 +401,7 @@ export class KantokPitchCorrector {
       this.normBuf[outIdx] = 0;
 
       // Señal dry alineada exactamente a la latencia PSOLA para transiciones voiced <-> unvoiced sin faseo
-      const dryAligned = this.inBuf[(this.writePos - TOTAL_ALGO_DELAY) & BUF_MASK];
+      const dryAligned = this.inBuf[(this.writePos - this.totalAlgoDelay) & BUF_MASK];
 
       // Crossfade suave entre PSOLA (solo en segmentos sonoros con corrección != 0) y dry alineado (consonantes/respiración)
       const wantPsola =

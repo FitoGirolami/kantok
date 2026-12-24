@@ -2,7 +2,7 @@ import type { MusicalKey, MusicalScaleId } from './audio';
 
 export type PitchCorrectionMode = 'melody' | 'scale' | 'chromatic';
 
-export type KantokPresetId = 'natural' | 'rock_studio' | 'profesional' | 'intensa' | 'custom';
+export type KantokPresetId = 'natural' | 'rock_studio' | 'live' | 'profesional' | 'intensa' | 'custom';
 
 export type ABCompareMode = 'processed' | 'original';
 
@@ -18,6 +18,7 @@ export interface KantokPitchConfig {
   formantPreserve: boolean; // TD-PSOLA preservando formantes vs resampling
   noiseGateDb: number; // -65..-24 dBFS
   latencyCompensationMs: number; // compensación de referencia melódica
+  liveMode?: boolean; // Modo Live ultrabaja latencia (TD-PSOLA 576 muestras = 12 ms @ 48 kHz)
 }
 
 export interface KantokPitchTelemetry {
@@ -91,6 +92,7 @@ export interface KantokVoiceFxConfig {
   reverbAmount: number; // 0..100
   compressionAmount: number; // 0..100
   abMode: ABCompareMode;
+  liveMode?: boolean; // Cadena ligera sin lookahead (HPF + EQ + De-Esser + Soft-Limiter 0 ms)
 }
 
 export interface KantokVoicePreset {
@@ -99,11 +101,11 @@ export interface KantokVoicePreset {
   description: string;
   pitch: Pick<
     KantokPitchConfig,
-    'enabled' | 'intensity' | 'retuneSpeedMs' | 'naturalness' | 'formantPreserve'
+    'enabled' | 'intensity' | 'retuneSpeedMs' | 'naturalness' | 'formantPreserve' | 'liveMode'
   >;
   fx: Pick<
     KantokVoiceFxConfig,
-    'vocalMatchEnabled' | 'vocalMatchIntensity' | 'reverbAmount' | 'compressionAmount'
+    'vocalMatchEnabled' | 'vocalMatchIntensity' | 'reverbAmount' | 'compressionAmount' | 'liveMode'
   >;
 }
 
@@ -118,12 +120,14 @@ export const KANTOK_VOICE_PRESETS: readonly KantokVoicePreset[] = [
       retuneSpeedMs: 110,
       naturalness: 82,
       formantPreserve: true,
+      liveMode: false,
     },
     fx: {
       vocalMatchEnabled: true,
       vocalMatchIntensity: 45,
       reverbAmount: 18,
       compressionAmount: 35,
+      liveMode: false,
     },
   },
   {
@@ -136,12 +140,35 @@ export const KANTOK_VOICE_PRESETS: readonly KantokVoicePreset[] = [
       retuneSpeedMs: 65,
       naturalness: 62,
       formantPreserve: true,
+      liveMode: false,
     },
     fx: {
       vocalMatchEnabled: true,
       vocalMatchIntensity: 75,
       reverbAmount: 28,
       compressionAmount: 62,
+      liveMode: false,
+    },
+  },
+  {
+    id: 'live',
+    name: 'Live (Baja latencia)',
+    description:
+      'Procesamiento ligero de escenario: TD-PSOLA 12 ms, EQ + De-Esser + limitador cero-lookahead y protección anti-acople.',
+    pitch: {
+      enabled: true,
+      intensity: 68,
+      retuneSpeedMs: 40,
+      naturalness: 65,
+      formantPreserve: true,
+      liveMode: true,
+    },
+    fx: {
+      vocalMatchEnabled: true,
+      vocalMatchIntensity: 60,
+      reverbAmount: 0,
+      compressionAmount: 0,
+      liveMode: true,
     },
   },
   {
@@ -154,12 +181,14 @@ export const KANTOK_VOICE_PRESETS: readonly KantokVoicePreset[] = [
       retuneSpeedMs: 42,
       naturalness: 52,
       formantPreserve: true,
+      liveMode: false,
     },
     fx: {
       vocalMatchEnabled: true,
       vocalMatchIntensity: 85,
       reverbAmount: 24,
       compressionAmount: 68,
+      liveMode: false,
     },
   },
   {
@@ -172,12 +201,14 @@ export const KANTOK_VOICE_PRESETS: readonly KantokVoicePreset[] = [
       retuneSpeedMs: 14,
       naturalness: 12,
       formantPreserve: true,
+      liveMode: false,
     },
     fx: {
       vocalMatchEnabled: true,
       vocalMatchIntensity: 70,
       reverbAmount: 22,
       compressionAmount: 74,
+      liveMode: false,
     },
   },
 ];

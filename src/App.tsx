@@ -331,19 +331,22 @@ function KantokStudioApp() {
     });
   }, []);
 
-  // Mapeo simplificado de 3 presets visibles en KANTOK (Natural / Studio / Intensa)
+  // Mapeo simplificado de presets visibles en KANTOK (Natural / Studio / Live / Intensa)
   const simplePreset: SimpleVoicePreset =
     activePreset === 'natural'
       ? 'natural'
-      : activePreset === 'intensa'
-        ? 'intensa'
-        : 'studio';
+      : activePreset === 'live'
+        ? 'live'
+        : activePreset === 'intensa'
+          ? 'intensa'
+          : 'studio';
 
   const handleSimplePresetChange = useCallback(
     (preset: SimpleVoicePreset) => {
       const map: Record<SimpleVoicePreset, Exclude<KantokPresetId, 'custom'>> = {
         natural: 'natural',
         studio: 'rock_studio',
+        live: 'live',
         intensa: 'intensa',
       };
       handleSelectKantokPreset(map[preset]);

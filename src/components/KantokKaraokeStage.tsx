@@ -44,7 +44,7 @@ import type {
 import { KantokLogo } from './KantokLogo';
 import { SongPickerModal, type PreparationStage } from './SongPickerModal';
 
-export type SimpleVoicePreset = 'natural' | 'studio' | 'intensa';
+export type SimpleVoicePreset = 'natural' | 'studio' | 'live' | 'intensa';
 
 interface KantokKaraokeStageProps {
   locale: KantokLocale;
@@ -717,6 +717,13 @@ export function KantokKaraokeStage({
                     onClick={() => onSimplePresetChange('studio')}
                   >
                     {t.presetStudio}
+                  </button>
+                  <button
+                    type="button"
+                    className={simplePreset === 'live' ? 'active' : ''}
+                    onClick={() => onSimplePresetChange('live')}
+                  >
+                    {t.presetLive}
                   </button>
                   <button
                     type="button"
