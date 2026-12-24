@@ -76,6 +76,11 @@ export interface KantokTranslations {
   selectorPlaySong: string;
   selectorAddedToQueue: string;
   selectorPublicAudioNote: string;
+  libraryTitle: string;
+  backToLibrary: string;
+  returnToKaraoke: string;
+  demoCardTitle: string;
+  demoCardArtist: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -166,6 +171,11 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     selectorAddedToQueue: 'Agregadas a la cola local de preparación.',
     selectorPublicAudioNote:
       'Audio cargado localmente. Para separar voz y sincronizar letra se requiere preparación previa en KANTOK local.',
+    libraryTitle: 'Biblioteca',
+    backToLibrary: 'Biblioteca',
+    returnToKaraoke: 'Volver al karaoke',
+    demoCardTitle: 'Ensayo Rioplatense (Demo)',
+    demoCardArtist: 'KANTOK Studio · CC0',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -253,6 +263,11 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     selectorAddedToQueue: 'Added to the local preparation queue.',
     selectorPublicAudioNote:
       'Audio loaded locally. Vocal separation and synced lyrics require prior preparation with local KANTOK.',
+    libraryTitle: 'Library',
+    backToLibrary: 'Library',
+    returnToKaraoke: 'Back to karaoke',
+    demoCardTitle: 'Rioplatense Session (Demo)',
+    demoCardArtist: 'KANTOK Studio · CC0',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -340,6 +355,11 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     selectorAddedToQueue: 'Adicionadas à fila local de preparação.',
     selectorPublicAudioNote:
       'Áudio carregado localmente. Separação vocal e letra sincronizada exigem preparação prévia no KANTOK local.',
+    libraryTitle: 'Biblioteca',
+    backToLibrary: 'Biblioteca',
+    returnToKaraoke: 'Voltar ao karaokê',
+    demoCardTitle: 'Ensaio Rioplatense (Demo)',
+    demoCardArtist: 'KANTOK Studio · CC0',
   },
 };
 
