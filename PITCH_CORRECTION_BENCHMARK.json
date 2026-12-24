@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "1.0.0",
+  "engine": "KANTOK Pitch Engine (TD-PSOLA + Formant Preservation + Unvoiced Bypass)",
+  "measuredAt": "2026-12-24T20:13:38.906Z",
+  "sampleRateHz": 48000,
+  "renderQuantumFrames": 128,
+  "renderQuantumBudgetUs": 2666.67,
+  "algorithmicLatencySamples": 1360,
+  "algorithmicLatencyMs": 28.33,
+  "controlledDetuneTests": [
+    {
+      "injectedDetuneCents": -100,
+      "inputFreqHz": 415.3,
+      "detectedBeforeHz": 415.31,
+      "errorBeforeCents": -99.98,
+      "detectedAfterHz": 440.03,
+      "errorAfterCents": 0.11,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.4999,
+      "avgCpuUsPer128Frames": 207.72,
+      "maxCpuUsPer128Frames": 1560.1,
+      "cpuBudgetPctAt48kHz": 7.79
+    },
+    {
+      "injectedDetuneCents": -50,
+      "inputFreqHz": 427.47,
+      "detectedBeforeHz": 427.49,
+      "errorBeforeCents": -49.94,
+      "detectedAfterHz": 440.02,
+      "errorAfterCents": 0.1,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.4999,
+      "avgCpuUsPer128Frames": 160.05,
+      "maxCpuUsPer128Frames": 1068.8,
+      "cpuBudgetPctAt48kHz": 6
+    },
+    {
+      "injectedDetuneCents": -25,
+      "inputFreqHz": 433.69,
+      "detectedBeforeHz": 433.7,
+      "errorBeforeCents": -24.96,
+      "detectedAfterHz": 440.03,
+      "errorAfterCents": 0.1,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.4999,
+      "avgCpuUsPer128Frames": 220.7,
+      "maxCpuUsPer128Frames": 9573.9,
+      "cpuBudgetPctAt48kHz": 8.28
+    },
+    {
+      "injectedDetuneCents": 25,
+      "inputFreqHz": 446.4,
+      "detectedBeforeHz": 446.41,
+      "errorBeforeCents": 25.03,
+      "detectedAfterHz": 440.02,
+      "errorAfterCents": 0.09,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.4999,
+      "avgCpuUsPer128Frames": 206.59,
+      "maxCpuUsPer128Frames": 3340.7,
+      "cpuBudgetPctAt48kHz": 7.75
+    },
+    {
+      "injectedDetuneCents": 50,
+      "inputFreqHz": 452.89,
+      "detectedBeforeHz": 452.91,
+      "errorBeforeCents": 50.08,
+      "detectedAfterHz": 440.02,
+      "errorAfterCents": 0.08,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.5,
+      "avgCpuUsPer128Frames": 152.5,
+      "maxCpuUsPer128Frames": 989.8,
+      "cpuBudgetPctAt48kHz": 5.72
+    },
+    {
+      "injectedDetuneCents": 100,
+      "inputFreqHz": 466.16,
+      "detectedBeforeHz": 466.19,
+      "errorBeforeCents": 100.08,
+      "detectedAfterHz": 440.02,
+      "errorAfterCents": 0.07,
+      "outputClarity": 1,
+      "outputPeakLinear": 0.5,
+      "avgCpuUsPer128Frames": 168.13,
+      "maxCpuUsPer128Frames": 1111.5,
+      "cpuBudgetPctAt48kHz": 6.3
+    }
+  ],
+  "moderateVsIntensePlus50Cents": {
+    "moderate": {
+      "intensityPct": 50,
+      "retuneSpeedMs": 65,
+      "naturalnessPct": 60,
+      "residualErrorCents": 27.62,
+      "outputClarity": 0.999
+    },
+    "intense": {
+      "intensityPct": 100,
+      "retuneSpeedMs": 14,
+      "naturalnessPct": 10,
+      "residualErrorCents": 0.9,
+      "outputClarity": 1
+    }
+  },
+  "noteTransitionE4ToG4": {
+    "hasNaNOrInf": false,
+    "maxPeakLinear": 0.5,
+    "finalTargetG4Hz": 392,
+    "finalDetectedHz": 391.64,
+    "finalErrorCents": -1.58
+  },
+  "bypassZeroPctIntegrity": {
+    "bitExactVerified": true,
+    "addedLatencySamples": 0
+  }
+}

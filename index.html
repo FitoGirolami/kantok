@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101113" />
+    <title>KANTOK — Any song. Your voice. | Intelligent Music &amp; Vocal Studio</title>
+    <meta
+      name="description"
+      content="KANTOK: AI Karaoke, real-time local vocal pitch correction, and acoustic vocal adaptation in your browser. Sing with your own voice — 100% local audio processing."
+    />
+    <meta
+      name="keywords"
+      content="KANTOK, AI Karaoke, Intelligent Vocal Correction, Sing with Your Own Voice, Web Audio API, AudioWorklet, ROCKVOX"
+    />
+    <meta name="author" content="Fito Girolami" />
+    <link rel="canonical" href="https://kantok.app/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="KANTOK" />
+    <meta property="og:title" content="KANTOK — Any song. Your voice." />
+    <meta
+      property="og:description"
+      content="Intelligent Music &amp; Vocal Studio. AI Karaoke with real-time local vocal pitch correction and acoustic matching right in your browser."
+    />
+    <meta property="og:url" content="https://kantok.app/" />
+    <meta property="og:image" content="https://kantok.app/og-kantok.svg" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="KANTOK — Any song. Your voice." />
+    <meta
+      name="twitter:description"
+      content="AI Karaoke · Intelligent Vocal Correction · Sing with Your Own Voice. 100% local browser audio processing."
+    />
+    <meta name="twitter:image" content="https://kantok.app/og-kantok.svg" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oswald:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "KANTOK",
+        "alternateName": "KANTOK — Intelligent Music & Vocal Studio",
+        "url": "https://kantok.app",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web Browser (Windows, macOS, Linux, iOS, Android)",
+        "softwareVersion": "0.3.0-alpha",
+        "datePublished": "2026-12-24",
+        "inLanguage": ["es", "en", "pt"],
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "founder": {
+          "@type": "Person",
+          "name": "Fito Girolami"
+        },
+        "countryOfOrigin": {
+          "@type": "Country",
+          "name": "Ecuador"
+        },
+        "description": "AI Karaoke and real-time local vocal pitch correction and acoustic adaptation studio running in the browser via Web Audio API and AudioWorklet."
+      }
+    </script>
+  </head>
+  <body class="kantok-body">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

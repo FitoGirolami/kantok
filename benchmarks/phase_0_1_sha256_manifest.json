@@ -1,0 +1,224 @@
+﻿{
+    "snapshotId":  "phase_0_1_baseline",
+    "createdAt":  "2026-12-24T13:09:43.2026246-05:00",
+    "fileCount":  43,
+    "testsVerified":  "36/36 passed (vitest)",
+    "buildVerified":  "passed (tsc + vite build)",
+    "files":  [
+                  {
+                      "path":  "ARCHITECTURE.md",
+                      "sizeBytes":  10395,
+                      "sha256":  "f9dca8adc52944424442d16defa1637fe7851db02cabd484a172e1ca04cb238b"
+                  },
+                  {
+                      "path":  "AUDIO_ENGINE_RESEARCH.md",
+                      "sizeBytes":  12254,
+                      "sha256":  "5f80ea2f87c740dc2fcf8c8c2267538a2a67fd74009b2ed81fa2317883f5bfb2"
+                  },
+                  {
+                      "path":  "index.html",
+                      "sizeBytes":  1110,
+                      "sha256":  "51097b77b460ce7451034dc4eb0046cfd90d0adcd7f11c8c4b7c31d9f1adfd51"
+                  },
+                  {
+                      "path":  "LICENSES.md",
+                      "sizeBytes":  5892,
+                      "sha256":  "c680e4dae4e2a3aa639fec7e3b3b886caf416920842aa735479668acda60491d"
+                  },
+                  {
+                      "path":  "package.json",
+                      "sizeBytes":  752,
+                      "sha256":  "dac407fdbb3fb665ebb0ab6a8d2eef803272ffa9f6a720271faf0c7452b07908"
+                  },
+                  {
+                      "path":  "PHASE_0_1_REPORT.md",
+                      "sizeBytes":  6444,
+                      "sha256":  "8ec421c8bf365e5d2c149646b8649e2e5c83f3e592a626fecedb987d7dd81aaa"
+                  },
+                  {
+                      "path":  "public/catalog/demo-catalog.json",
+                      "sizeBytes":  2166,
+                      "sha256":  "46a700f46e10a3aeead51100d1e467da58334c1169ced899158ca27eeebc27ee"
+                  },
+                  {
+                      "path":  "public/favicon.svg",
+                      "sizeBytes":  939,
+                      "sha256":  "a65899dbc2a6b0a5c5cc132843967902ee31a130cd2370912325aa559fb10623"
+                  },
+                  {
+                      "path":  "public/manifest.webmanifest",
+                      "sizeBytes":  592,
+                      "sha256":  "18519afc5a182528bb5b103537900087d27cd1a720f8b40836ff9f28ee2b2c96"
+                  },
+                  {
+                      "path":  "public/sw.js",
+                      "sizeBytes":  1348,
+                      "sha256":  "c6a258ab23b8aecdc9fa947ab24eecd756841f4f2af91f9d5377b24ca6552798"
+                  },
+                  {
+                      "path":  "public/worklets/pitch-detector.worklet.js",
+                      "sizeBytes":  9226,
+                      "sha256":  "110ddbae9a2920c6f0e0eb11b6c8b96868e3b05628ebb3359e614b55d67c50a2"
+                  },
+                  {
+                      "path":  "README.md",
+                      "sizeBytes":  4492,
+                      "sha256":  "6d439d7a5a1626e34bad1816f34ffa3d709408dbc9832a2ca18b10edf70e4717"
+                  },
+                  {
+                      "path":  "ROADMAP.md",
+                      "sizeBytes":  3677,
+                      "sha256":  "3b7dbb17ff47ad93e60d3a6cb5c52cfdb0b333d98c4c5d43723be0bb7a6a2595"
+                  },
+                  {
+                      "path":  "src/__tests__/feedbackGuard.test.ts",
+                      "sizeBytes":  2233,
+                      "sha256":  "11e04d61be7fbb837567bc5d425eb96d31c4f124c480431883caa3a838508ce8"
+                  },
+                  {
+                      "path":  "src/__tests__/mpm.test.ts",
+                      "sizeBytes":  1748,
+                      "sha256":  "cb8d213680df79bffcc946c803840778b4256578cf1e64b62dc585f9ae1684bc"
+                  },
+                  {
+                      "path":  "src/__tests__/musicTheory.test.ts",
+                      "sizeBytes":  1823,
+                      "sha256":  "3d2446163f7baef5cae832906ea54af6a19055b61188e08adcf6eee35e7a48c9"
+                  },
+                  {
+                      "path":  "src/__tests__/yin.test.ts",
+                      "sizeBytes":  2290,
+                      "sha256":  "a2e411c7a2fd89d35131a99bb74481a191461f7c5e28354628c3f2eb4b07c027"
+                  },
+                  {
+                      "path":  "src/App.tsx",
+                      "sizeBytes":  12038,
+                      "sha256":  "33905d1107259d4b9badfe66d9e89c5d8d945ad438e6cfd45bb1d42448a9d873"
+                  },
+                  {
+                      "path":  "src/audio/AudioLabEngine.ts",
+                      "sizeBytes":  31382,
+                      "sha256":  "ed01b9e6ffb6ab7590f38bfa1fb355c4d445349ce2aeb96edd7a823e05c5d072"
+                  },
+                  {
+                      "path":  "src/audio/latencyCalibrator.ts",
+                      "sizeBytes":  3261,
+                      "sha256":  "7cc8e7d2659bf49f79cc6f0a8fa8ca032bd642109fe4b754ebd4e7e6c8e3e972"
+                  },
+                  {
+                      "path":  "src/components/BackingTrackPlayer.tsx",
+                      "sizeBytes":  6048,
+                      "sha256":  "1942261b2566f8e590cbf6572edee428de84d9612ce6151dc25367bb49b07cd4"
+                  },
+                  {
+                      "path":  "src/components/CalibrationLab.tsx",
+                      "sizeBytes":  5032,
+                      "sha256":  "cde8bf4d9f8eeed286a1173ec370d3ba4aa00cf693aa5bac5a1c291996806614"
+                  },
+                  {
+                      "path":  "src/components/CatalogPreview.tsx",
+                      "sizeBytes":  1421,
+                      "sha256":  "d3d8862ed50d4d77a06577dfd2553eeae708756038b4101274b94824649021f1"
+                  },
+                  {
+                      "path":  "src/components/Header.tsx",
+                      "sizeBytes":  1956,
+                      "sha256":  "cf6fe1358ae29b6192314cb49f2ec37f1419d4abe6abfd41bb71b609d6b54ef7"
+                  },
+                  {
+                      "path":  "src/components/KeyScaleSelector.tsx",
+                      "sizeBytes":  3493,
+                      "sha256":  "54cd586b82dc6202ae9356228ce08749b4bf34530704165212daa252b349c318"
+                  },
+                  {
+                      "path":  "src/components/LatencyDiagnostics.tsx",
+                      "sizeBytes":  5755,
+                      "sha256":  "6de7b829b15e30744833914a16de19d7bebdf31fce6de8d4960a225bcaa9bdd1"
+                  },
+                  {
+                      "path":  "src/components/MixerDeck.tsx",
+                      "sizeBytes":  8289,
+                      "sha256":  "1836f9fcbe49bd6b3b4cf830d7157f2b8db291161656134622505024fcfaa13f"
+                  },
+                  {
+                      "path":  "src/components/PitchTraceCanvas.tsx",
+                      "sizeBytes":  4826,
+                      "sha256":  "dbf06c85631a1640fbee9c96efca3cdff482d12d52f63e82f46baccb489f6f2c"
+                  },
+                  {
+                      "path":  "src/components/PitchTunerPanel.tsx",
+                      "sizeBytes":  6118,
+                      "sha256":  "25c8a1443c9efe1180da14618ca5fa1a130037bf7efbd4679e05a2dc7ae6cd2d"
+                  },
+                  {
+                      "path":  "src/dsp/feedbackGuard.ts",
+                      "sizeBytes":  4299,
+                      "sha256":  "a9bca516a2009b0516643891a5f32fa0290028fc53d1f824924d80cde02c2303"
+                  },
+                  {
+                      "path":  "src/dsp/mpm.ts",
+                      "sizeBytes":  3965,
+                      "sha256":  "02f669121faba5150acbc8a4fab606b80aff50a49890f4947b73de6317bf041e"
+                  },
+                  {
+                      "path":  "src/dsp/musicTheory.ts",
+                      "sizeBytes":  6226,
+                      "sha256":  "576f8f68ab081812797e2a8c7f289505493e0fafce31a2cb0dce85d1bffc2bcf"
+                  },
+                  {
+                      "path":  "src/dsp/syntheticSignals.ts",
+                      "sizeBytes":  9592,
+                      "sha256":  "03e3251c82046f36b107fd60b84d7e5b809846be2900b8ee8d3490e28fff80e8"
+                  },
+                  {
+                      "path":  "src/dsp/yin.ts",
+                      "sizeBytes":  3492,
+                      "sha256":  "fa2a1e17de3e3522ded3e4e3ad8907ca943690b70ab1411734d410b0ab233e29"
+                  },
+                  {
+                      "path":  "src/index.css",
+                      "sizeBytes":  16191,
+                      "sha256":  "3a13a84beb8f98317557f8aa7103fda6a57626c54d419fd6794a681fac588d80"
+                  },
+                  {
+                      "path":  "src/main.tsx",
+                      "sizeBytes":  561,
+                      "sha256":  "c475c0aa2ce38f541c8bb05eee00180c56b26ee936045c19d46560dd0cd18913"
+                  },
+                  {
+                      "path":  "src/types/audio.ts",
+                      "sizeBytes":  2658,
+                      "sha256":  "c0281f8fd1f3f40da8024cd2cb8657e55b474ea1cf637c8a5f0f7a3ee4765713"
+                  },
+                  {
+                      "path":  "src/types/catalog.ts",
+                      "sizeBytes":  913,
+                      "sha256":  "56e581196628338304baceabc678b549f21495099563602e9b7dbbc0458dce4a"
+                  },
+                  {
+                      "path":  "src/vite-env.d.ts",
+                      "sizeBytes":  38,
+                      "sha256":  "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+                  },
+                  {
+                      "path":  "TEST_PLAN.md",
+                      "sizeBytes":  5151,
+                      "sha256":  "ec4fa297ac171a56f0e6c1e1e908f3a36ec3e1b1205928615641be38e53c8341"
+                  },
+                  {
+                      "path":  "tsconfig.json",
+                      "sizeBytes":  509,
+                      "sha256":  "d9729f1f3681a1c92b37c341d31c8d4c62f86e66021d71ab2713ad2934ff8b96"
+                  },
+                  {
+                      "path":  "vite.config.ts",
+                      "sizeBytes":  344,
+                      "sha256":  "ca86c38278497d56053b2287df137f0539217f51db2e9b23afaea971b2a40af9"
+                  },
+                  {
+                      "path":  "vitest.config.ts",
+                      "sizeBytes":  184,
+                      "sha256":  "5388f48197b9b98c6483a6e503487a483510c2459103cc57bd68e7f029e38212"
+                  }
+              ]
+}

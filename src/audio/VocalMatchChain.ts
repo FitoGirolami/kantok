@@ -1,0 +1,321 @@
+/**
+ * KANTOK Vocal Match — Cadena real de procesamiento acústico Web Audio API:
+ *
+ * Input ─► HighPass ─► EQ 4 bandas (Warmth / LowMid / Presence / Air)
+ *       ─► De-Esser dinámico (6.8 kHz reactivo a sibilancia 5.5-9 kHz)
+ *       ─► Compresor vocal (DynamicsCompressorNode)
+ *       ─► Saturación armónica moderada (WaveShaperNode tanh 2x oversample, mezcla paralela)
+ *       ─► Bus de efectos paralelos:
+ *            • Reverberación de sala/plate (ConvolverNode con IR procedural CC0)
+ *            • Delay corto de estudio (DelayNode + filtro pasa-bajos + feedback suave)
+ *       ─► Limitador de salida (-3 dBFS) ─► Output
+ */
+
+import { createDefaultRockVocalMatchProfile } from '../dsp/vocalMatchAnalyzer';
+import type { KantokVoiceFxConfig, VocalMatchProfile } from '../types/kantokVoice';
+
+function createSoftTubeCurve(drive: number): Float32Array<ArrayBuffer> {
+  const samples = 1024;
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  const k = 1 + Math.max(0.01, drive) * 5.5;
+  const norm = Math.tanh(k);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / (samples - 1) - 1;
+    curve[i] = Math.tanh(k * x) / norm;
+  }
+  return curve;
+}
+
+/** Genera una respuesta al impulso (IR) estéreo de sala/estudio 100% original (CC0). */
+function createStudioReverbImpulse(
+  ctx: AudioContext,
+  decaySec = 1.4,
+  preDelaySec = 0.018
+): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const length = Math.max(sr * 0.5, Math.floor(sr * (decaySec + preDelaySec)));
+  const buffer = ctx.createBuffer(2, length, sr);
+  const preSamples = Math.floor(preDelaySec * sr);
+
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let seed = ch === 0 ? 0x2468ace1 : 0x13579bdf;
+    let lpState = 0;
+    for (let i = 0; i < length; i++) {
+      if (i < preSamples) {
+        data[i] = 0;
+        continue;
+      }
+      const t = (i - preSamples) / (sr * decaySec);
+      const env = Math.exp(-3.6 * t);
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      const white = (seed / 0xffffffff) * 2 - 1;
+      // Amortiguación progresiva de agudos para cola natural cálida
+      const lpAlpha = Math.max(0.12, 0.55 * (1 - t * 0.7));
+      lpState = lpState + lpAlpha * (white - lpState);
+      data[i] = lpState * env * 0.45;
+    }
+  }
+  return buffer;
+}
+
+export class VocalMatchChain {
+  private readonly ctx: AudioContext;
+  public readonly input: GainNode;
+  public readonly output: GainNode;
+
+  // EQ Paramétrica 4 bandas + HighPass
+  private readonly highPass: BiquadFilterNode;
+  private readonly eqWarmth: BiquadFilterNode;
+  private readonly eqLowMid: BiquadFilterNode;
+  private readonly eqPresence: BiquadFilterNode;
+  private readonly eqAir: BiquadFilterNode;
+
+  // De-esser dinámico
+  private readonly deEsserFilter: BiquadFilterNode;
+  private readonly sibilanceAnalyser: AnalyserNode;
+  private readonly sibilanceFreqBuf: Float32Array<ArrayBuffer>;
+
+  // Compresión y saturación armónica paralela
+  private readonly compressor: DynamicsCompressorNode;
+  private readonly satDryGain: GainNode;
+  private readonly satWetGain: GainNode;
+  private readonly shaper: WaveShaperNode;
+  private readonly postSatSum: GainNode;
+
+  // Reverberación y Delay paralelos
+  private readonly reverbSend: GainNode;
+  private readonly convolver: ConvolverNode;
+  private readonly reverbTone: BiquadFilterNode;
+
+  private readonly delaySend: GainNode;
+  private readonly delayNode: DelayNode;
+  private readonly delayTone: BiquadFilterNode;
+  private readonly delayFeedback: GainNode;
+
+  // Limitador de salida de la cadena vocal
+  private readonly outLimiter: DynamicsCompressorNode;
+
+  private profile: VocalMatchProfile = createDefaultRockVocalMatchProfile();
+  private fxConfig: KantokVoiceFxConfig = {
+    vocalMatchEnabled: true,
+    vocalMatchIntensity: 65,
+    reverbAmount: 24,
+    compressionAmount: 55,
+    abMode: 'processed',
+  };
+
+  constructor(ctx: AudioContext) {
+    this.ctx = ctx;
+    this.input = ctx.createGain();
+    this.output = ctx.createGain();
+
+    this.highPass = ctx.createBiquadFilter();
+    this.highPass.type = 'highpass';
+    this.highPass.frequency.value = 85;
+    this.highPass.Q.value = 0.707;
+
+    this.eqWarmth = ctx.createBiquadFilter();
+    this.eqWarmth.type = 'peaking';
+    this.eqWarmth.frequency.value = 240;
+    this.eqWarmth.Q.value = 1.1;
+
+    this.eqLowMid = ctx.createBiquadFilter();
+    this.eqLowMid.type = 'peaking';
+    this.eqLowMid.frequency.value = 550;
+    this.eqLowMid.Q.value = 1.2;
+
+    this.eqPresence = ctx.createBiquadFilter();
+    this.eqPresence.type = 'peaking';
+    this.eqPresence.frequency.value = 3200;
+    this.eqPresence.Q.value = 1.0;
+
+    this.eqAir = ctx.createBiquadFilter();
+    this.eqAir.type = 'highshelf';
+    this.eqAir.frequency.value = 10000;
+
+    // De-esser en 6.8 kHz
+    this.deEsserFilter = ctx.createBiquadFilter();
+    this.deEsserFilter.type = 'peaking';
+    this.deEsserFilter.frequency.value = 6800;
+    this.deEsserFilter.Q.value = 2.4;
+    this.deEsserFilter.gain.value = 0;
+
+    this.sibilanceAnalyser = ctx.createAnalyser();
+    this.sibilanceAnalyser.fftSize = 1024;
+    this.sibilanceAnalyser.smoothingTimeConstant = 0.35;
+    this.sibilanceFreqBuf = new Float32Array(
+      new ArrayBuffer(this.sibilanceAnalyser.frequencyBinCount * 4)
+    );
+
+    // Compresor vocal
+    this.compressor = ctx.createDynamicsCompressor();
+    this.compressor.knee.value = 10;
+    this.compressor.attack.value = 0.008;
+    this.compressor.release.value = 0.14;
+
+    // Saturación armónica moderada en paralelo
+    this.satDryGain = ctx.createGain();
+    this.satWetGain = ctx.createGain();
+    this.shaper = ctx.createWaveShaper();
+    this.shaper.oversample = '2x';
+    this.shaper.curve = createSoftTubeCurve(0.16);
+    this.postSatSum = ctx.createGain();
+
+    // Reverberación (ConvolverNode)
+    this.reverbSend = ctx.createGain();
+    this.convolver = ctx.createConvolver();
+    this.convolver.buffer = createStudioReverbImpulse(ctx, 1.35, 0.018);
+    this.reverbTone = ctx.createBiquadFilter();
+    this.reverbTone.type = 'lowpass';
+    this.reverbTone.frequency.value = 6200;
+
+    // Delay corto de estudio
+    this.delaySend = ctx.createGain();
+    this.delayNode = ctx.createDelay(0.5);
+    this.delayNode.delayTime.value = 0.118;
+    this.delayTone = ctx.createBiquadFilter();
+    this.delayTone.type = 'lowpass';
+    this.delayTone.frequency.value = 2800;
+    this.delayFeedback = ctx.createGain();
+    this.delayFeedback.gain.value = 0.15;
+
+    // Limitador de salida
+    this.outLimiter = ctx.createDynamicsCompressor();
+    this.outLimiter.threshold.value = -3;
+    this.outLimiter.knee.value = 4;
+    this.outLimiter.ratio.value = 12;
+    this.outLimiter.attack.value = 0.002;
+    this.outLimiter.release.value = 0.07;
+
+    // Conexiones de la cadena principal
+    this.input.connect(this.highPass);
+    this.highPass.connect(this.eqWarmth);
+    this.eqWarmth.connect(this.eqLowMid);
+    this.eqLowMid.connect(this.eqPresence);
+    this.eqPresence.connect(this.eqAir);
+    this.eqAir.connect(this.sibilanceAnalyser);
+    this.eqAir.connect(this.deEsserFilter);
+    this.deEsserFilter.connect(this.compressor);
+
+    // Rama paralela de saturación
+    this.compressor.connect(this.satDryGain);
+    this.compressor.connect(this.shaper);
+    this.shaper.connect(this.satWetGain);
+    this.satDryGain.connect(this.postSatSum);
+    this.satWetGain.connect(this.postSatSum);
+
+    // Envío directo + Reverb + Delay -> Limitador -> Salida
+    this.postSatSum.connect(this.outLimiter);
+
+    this.postSatSum.connect(this.reverbSend);
+    this.reverbSend.connect(this.convolver);
+    this.convolver.connect(this.reverbTone);
+    this.reverbTone.connect(this.outLimiter);
+
+    this.postSatSum.connect(this.delaySend);
+    this.delaySend.connect(this.delayNode);
+    this.delayNode.connect(this.delayTone);
+    this.delayTone.connect(this.outLimiter);
+    this.delayTone.connect(this.delayFeedback);
+    this.delayFeedback.connect(this.delayNode);
+
+    this.outLimiter.connect(this.output);
+
+    this.applyParameters();
+  }
+
+  public setProfile(profile: VocalMatchProfile): void {
+    this.profile = profile;
+    // Regenerar IR si cambia de forma apreciable el decaimiento estimado
+    this.convolver.buffer = createStudioReverbImpulse(
+      this.ctx,
+      profile.dspTargets.reverbDecaySec,
+      0.018
+    );
+    this.shaper.curve = createSoftTubeCurve(profile.dspTargets.saturationDrive);
+    this.applyParameters();
+  }
+
+  public setFxConfig(config: KantokVoiceFxConfig): void {
+    this.fxConfig = { ...config };
+    this.applyParameters();
+  }
+
+  private applyParameters(): void {
+    const now = this.ctx.currentTime;
+    const t = this.profile.dspTargets;
+    const matchAmt = this.fxConfig.vocalMatchEnabled
+      ? Math.max(0, Math.min(1, this.fxConfig.vocalMatchIntensity / 100))
+      : 0;
+
+    // 1. EQ paramétrica escalada por vocalMatchIntensity (0% = plana 0 dB)
+    this.highPass.frequency.setTargetAtTime(matchAmt > 0 ? t.highPassHz : 75, now, 0.02);
+    this.eqWarmth.gain.setTargetAtTime(t.warmthGainDb * matchAmt, now, 0.025);
+    this.eqLowMid.gain.setTargetAtTime(t.lowMidGainDb * matchAmt, now, 0.025);
+    this.eqPresence.gain.setTargetAtTime(t.presenceGainDb * matchAmt, now, 0.025);
+    this.eqAir.gain.setTargetAtTime(t.airGainDb * matchAmt, now, 0.025);
+
+    // 2. Compresión (control directo de usuario + contribución del perfil Vocal Match)
+    const compCtrl = Math.max(0, Math.min(1, this.fxConfig.compressionAmount / 100));
+    const effComp = Math.max(compCtrl, matchAmt * 0.65);
+    const compThresh = -6 - effComp * 22; // -6 dB (0%) hasta -28 dB (100%)
+    const compRatio = 1.2 + effComp * (t.compressorRatio - 1.2 + 1.5);
+    this.compressor.threshold.setTargetAtTime(compThresh, now, 0.025);
+    this.compressor.ratio.setTargetAtTime(Math.min(10, compRatio), now, 0.025);
+
+    // 3. Saturación armónica moderada (solo cuando Vocal Match está activo)
+    const satMix = matchAmt * Math.min(0.32, t.saturationDrive * 1.1);
+    this.satDryGain.gain.setTargetAtTime(1 - satMix * 0.5, now, 0.025);
+    this.satWetGain.gain.setTargetAtTime(satMix, now, 0.025);
+
+    // 4. Reverberación (slider usuario 0..100% modulado por perfil)
+    const revCtrl = Math.max(0, Math.min(1, this.fxConfig.reverbAmount / 100));
+    const revGain = revCtrl * (0.28 + t.reverbWet * 0.65);
+    this.reverbSend.gain.setTargetAtTime(revGain, now, 0.03);
+
+    // 5. Delay corto sutil (activado con Vocal Match + reverb)
+    this.delayNode.delayTime.setTargetAtTime(t.delayTimeMs / 1000, now, 0.04);
+    const delayGain = matchAmt * t.delayWet * (0.4 + revCtrl * 0.6);
+    this.delaySend.gain.setTargetAtTime(delayGain, now, 0.03);
+  }
+
+  /**
+   * Actualización reactiva del De-Esser (~60 Hz desde el bucle de medidores).
+   * Mide energía en 5.5-9 kHz y atenúa dinámicamente 6.8 kHz cuando supera el umbral.
+   */
+  public updateDynamicDeEsser(): void {
+    const matchAmt = this.fxConfig.vocalMatchEnabled
+      ? this.fxConfig.vocalMatchIntensity / 100
+      : 0;
+    if (matchAmt <= 0.02) {
+      this.deEsserFilter.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+      return;
+    }
+
+    this.sibilanceAnalyser.getFloatFrequencyData(this.sibilanceFreqBuf);
+    const binHz = this.ctx.sampleRate / this.sibilanceAnalyser.fftSize;
+    const loBin = Math.floor(5500 / binHz);
+    const hiBin = Math.min(this.sibilanceFreqBuf.length - 1, Math.ceil(9000 / binHz));
+
+    let maxSibDb = -96;
+    for (let i = loBin; i <= hiBin; i++) {
+      if (this.sibilanceFreqBuf[i] > maxSibDb) maxSibDb = this.sibilanceFreqBuf[i];
+    }
+
+    const thresh = this.profile.dspTargets.deEsserThresholdDb;
+    const excess = Math.max(0, maxSibDb - thresh);
+    const cutDb = -Math.min(this.profile.dspTargets.deEsserMaxCutDb, excess * 0.45) * matchAmt;
+    this.deEsserFilter.gain.setTargetAtTime(cutDb, this.ctx.currentTime, 0.015);
+  }
+
+  public dispose(): void {
+    try {
+      this.input.disconnect();
+      this.output.disconnect();
+      this.delayFeedback.disconnect();
+    } catch {
+      // ignorar
+    }
+  }
+}

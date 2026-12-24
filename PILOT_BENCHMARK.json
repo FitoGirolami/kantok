@@ -1,0 +1,142 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "ROCK & VOZ (futura identidad: KANTOK / kantok.app — sin renombrado en Fase I-B)",
+  "capturedAt": "2026-12-24T18:50:10Z",
+  "pilotStatus": "completed_pending_human_validation",
+  "pilotInputDirectoryCanonical": "C:\\Users\\nosve\\.gemini\\antigravity\\scratch\\rock-y-voz\\corpus\\originales\\",
+  "pilotOutputPackageCanonical": "C:\\Users\\nosve\\.gemini\\antigravity\\scratch\\rock-y-voz\\corpus\\procesados\\14-ciudad-baig-n.rockvox\\",
+  "mp3FilesDetected": 1,
+  "environmentAudit": {
+    "os": "Microsoft Windows 10 Home 10.0.19045 (64-bit)",
+    "cpu": "Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz (4 cores / 8 threads)",
+    "ramTotalGb": 15.86,
+    "ramFreeGbPreRun": 1.7,
+    "ramFreeGbPostRun": 3.07,
+    "gpu": {
+      "name": "NVIDIA GeForce GTX 1060",
+      "computeCapability": "6.1",
+      "architecture": "Pascal (sm_61)",
+      "driverVersion": "555.99",
+      "cudaDriverVersion": "12.5",
+      "vramTotalMiB": 6144,
+      "vramUsedMiBPreRun": 446,
+      "vramFreeMiBPreRun": 5584,
+      "vramUsedMiBPostRun": 450,
+      "vramFreeMiBPostRun": 5580,
+      "tempPreRunC": 58,
+      "tempPostRunC": 68
+    },
+    "storage": {
+      "C_freeGbPreRun": 23.27,
+      "C_freeGbPostRun": 21.49,
+      "diskConsumedModelsAndPilotGb": 1.78,
+      "D_freeGb": 21.97,
+      "F_freeGb": 1360.28,
+      "storageRecommendation": "Evaluar mover cachés de models/ o corpus/procesados/ a F: manualmente si el corpus supera ~10 canciones; no se movió nada automáticamente."
+    },
+    "python": {
+      "version": "3.12.10",
+      "venvPath": "music-engine/.venv",
+      "torch": "2.5.1+cu121",
+      "torchaudio": "2.5.1+cu121",
+      "torchCudaAvailable": true,
+      "torchArchListContainsSm61": true,
+      "demucs": "4.1.0",
+      "fasterWhisper": "1.2.1",
+      "ctranslate2": "4.9.4",
+      "ctranslate2CudaDeviceCount": 1,
+      "ctranslate2CudaSupportedComputeTypes": ["float32", "int8_float32", "int8"],
+      "ctranslate2Fp16SupportedOnSm61": false,
+      "librosa": "1.0.1",
+      "soundfile": "0.14.0",
+      "scipy": "1.18.1",
+      "numpy": "2.5.5",
+      "onnxruntime": "1.32.0",
+      "av": "19.1.0",
+      "huggingfaceHub": "2.8.0",
+      "pytest": "9.2.0"
+    },
+    "ffmpeg": {
+      "path": "C:\\Program Files (x86)\\Common Files\\AutoPod\\ffmpeg\\bin\\ffmpeg.exe",
+      "version": "2023-04-10-git-b18a9c2971-full_build-www.gyan.dev"
+    }
+  },
+  "pilotExecution": {
+    "executed": true,
+    "songId": "14-ciudad-baig-n",
+    "originalFilename": "14.Ciudad Baigón.mp3",
+    "sourceSizeBytes": 7858176,
+    "sourceSha256Before": "79ce23c7e75c72eb1c5df3adfae8eec49489bd56e9d54941eca890c38ff360df",
+    "sourceSha256After": "79ce23c7e75c72eb1c5df3adfae8eec49489bd56e9d54941eca890c38ff360df",
+    "originalUnmodifiedVerified": true,
+    "durationSec": 327.346,
+    "bitRateBps": 192045,
+    "sampleRateHz": 44100,
+    "channels": 2,
+    "totalElapsedSecCachedWeights": 183.52,
+    "packageTotalSizeMb": 277.11,
+    "checksumsVerifiedOk": 13,
+    "checksumsFailed": 0,
+    "stages": {
+      "separationDemucs": {
+        "model": "htdemucs",
+        "device": "cuda",
+        "fallbackReason": null,
+        "elapsedSec": 61.71,
+        "gpuInferenceSec": 25.0,
+        "aligned": true,
+        "maxFrameDelta": 0,
+        "framesPerStem": 14435712,
+        "instrumentalNormalized": true,
+        "peakBeforeNormalization": 1.07623,
+        "reconstructionDiffDbfs": -34.3,
+        "stems": {
+          "vocals": { "peakDbfs": -1.56, "rmsDbfs": -22.11, "clippedSamples": 0 },
+          "drums": { "peakDbfs": -0.09, "rmsDbfs": -18.75, "clippedSamples": 0 },
+          "bass": { "peakDbfs": -3.24, "rmsDbfs": -18.81, "clippedSamples": 0 },
+          "other": { "peakDbfs": -0.72, "rmsDbfs": -17.92, "clippedSamples": 0 },
+          "instrumental": { "peakDbfs": -0.18, "rmsDbfs": -14.15, "clippedSamples": 0 }
+        }
+      },
+      "transcriptionFasterWhisper": {
+        "model": "medium",
+        "device": "cuda",
+        "computeType": "int8_float32",
+        "fallbackNotes": [],
+        "elapsedSec": 49.96,
+        "detectedLanguage": "es",
+        "languageProbability": 1.0,
+        "averageConfidence": 0.748,
+        "lineCount": 31,
+        "uncertainLineCount": 21,
+        "wordCount": 232,
+        "lowConfidenceWordCount": 24,
+        "lyricsSpanSec": [41.62, 278.86]
+      },
+      "melodyExtractionPyin": {
+        "engine": "librosa-pyin",
+        "elapsedSec": 35.07,
+        "voicedRatio": 0.079,
+        "averageConfidence": 0.68,
+        "noteCount": 121,
+        "unvoicedSegmentCount": 93,
+        "vocalRange": { "minMidi": 46, "maxMidi": 77, "minNote": "A#2", "maxNote": "F5" }
+      },
+      "harmonyAndBeatsLibrosa": {
+        "engine": "librosa-cqt + beat-track",
+        "elapsedSec": 29.28,
+        "bpm": 117.5,
+        "beatCount": 606,
+        "tempoStabilityConfidence": 0.976,
+        "key": "E",
+        "scale": "minor",
+        "keyConfidence": 0.838,
+        "keyMargin": 0.101,
+        "keyUncertain": false,
+        "chordCount": 164,
+        "certainChordCount": 158,
+        "sectionBoundariesSec": [121.0, 183.0, 289.0]
+      }
+    }
+  }
+}

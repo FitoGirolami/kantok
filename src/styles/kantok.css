@@ -1,0 +1,655 @@
+/* ==========================================================================
+   KANTOK — Sistema Visual Oficial (Fase III)
+   Fondo negro grafito: #101113 · Superficies: #1C1D20 · Ámbar: #FFB343
+   ========================================================================== */
+
+:root {
+  --k-bg: #101113;
+  --k-surface: #1c1d20;
+  --k-surface-hover: #25272c;
+  --k-surface-elevated: #222429;
+  --k-border: rgba(255, 255, 255, 0.08);
+  --k-border-strong: rgba(255, 179, 67, 0.35);
+  --k-amber: #ffb343;
+  --k-amber-soft: rgba(255, 179, 67, 0.14);
+  --k-amber-glow: rgba(255, 179, 67, 0.28);
+  --k-text: #f5f6f8;
+  --k-text-secondary: #a1a5b0;
+  --k-text-muted: #666a75;
+  --k-success: #34d399;
+  --k-danger: #f87171;
+  --k-font: 'Plus Jakarta Sans', 'Instrument Sans', system-ui, -apple-system, sans-serif;
+}
+
+body.kantok-body {
+  background-color: var(--k-bg);
+  background-image: radial-gradient(
+    ellipse 70% 42% at 50% 0%,
+    rgba(255, 179, 67, 0.07),
+    transparent 65%
+  );
+  color: var(--k-text);
+  font-family: var(--k-font);
+}
+
+.kantok-app {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--k-bg);
+  color: var(--k-text);
+}
+
+/* Top Navigation Bar (Minimal) */
+.kantok-topbar {
+  height: 64px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--k-border);
+  background: rgba(16, 17, 19, 0.88);
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.kantok-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kantok-wordmark {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--k-text);
+}
+
+.kantok-alpha {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--k-amber-soft);
+  color: var(--k-amber);
+  border: 1px solid var(--k-border-strong);
+}
+
+.kantok-song-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  font-size: 0.82rem;
+  color: var(--k-text);
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kantok-song-pill span {
+  color: var(--k-text-secondary);
+  font-weight: 400;
+}
+
+.kantok-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.k-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--k-border);
+  background: var(--k-surface);
+  color: var(--k-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 9px 15px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.k-btn:hover:not(:disabled) {
+  background: var(--k-surface-hover);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.k-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.k-btn-amber {
+  background: var(--k-amber);
+  border-color: var(--k-amber);
+  color: #101113;
+  font-weight: 700;
+}
+
+.k-btn-amber:hover:not(:disabled) {
+  background: #ffc266;
+  border-color: #ffc266;
+}
+
+.k-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--k-text-secondary);
+  padding: 7px 10px;
+  font-size: 0.8rem;
+}
+
+.k-btn-ghost:hover:not(:disabled) {
+  background: var(--k-surface);
+  color: var(--k-text);
+}
+
+.k-btn-mic-on {
+  background: rgba(255, 179, 67, 0.16);
+  border-color: var(--k-amber);
+  color: var(--k-amber);
+}
+
+.k-btn-icon {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.k-btn-play {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--k-amber);
+  border: none;
+  color: #101113;
+  box-shadow: 0 6px 24px var(--k-amber-glow);
+}
+
+.k-btn-play:hover:not(:disabled) {
+  background: #ffc266;
+  transform: scale(1.03);
+}
+
+.k-lang-switch {
+  display: inline-flex;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.k-lang-switch button {
+  border: none;
+  background: transparent;
+  color: var(--k-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.k-lang-switch button.active {
+  background: var(--k-surface-hover);
+  color: var(--k-amber);
+}
+
+/* ==========================================================================
+   Hero Lyrics Stage (55% - 70% del espacio visual disponible)
+   ========================================================================== */
+.kantok-stage {
+  flex: 1 1 auto;
+  min-height: 58dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 24px 16px;
+  position: relative;
+  overflow: hidden;
+}
+
+.kantok-stage-bar {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.k-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.k-presets-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--k-text-muted);
+  padding: 0 8px 0 10px;
+}
+
+.k-presets button {
+  border: none;
+  background: transparent;
+  color: var(--k-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.k-presets button.active {
+  background: var(--k-amber);
+  color: #101113;
+  font-weight: 700;
+}
+
+/* Welcome Empty State (< 10 seconds comprehension) */
+.kantok-welcome {
+  max-width: 680px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 0;
+}
+
+.kantok-welcome h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4.5vw, 3.35rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+
+.kantok-welcome h1 span {
+  color: var(--k-amber);
+}
+
+.kantok-welcome p {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--k-text-secondary);
+  max-width: 540px;
+  line-height: 1.6;
+}
+
+.kantok-steps-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.kantok-step-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--k-text-secondary);
+}
+
+.kantok-step-chip.active {
+  border-color: var(--k-border-strong);
+  color: var(--k-amber);
+  background: var(--k-amber-soft);
+}
+
+.kantok-privacy-line {
+  font-size: 0.78rem;
+  color: var(--k-text-muted);
+}
+
+/* Synchronized Lyrics Viewport */
+.kantok-lyrics-viewport {
+  width: 100%;
+  max-width: 920px;
+  flex: 1 1 auto;
+  min-height: 44dvh;
+  max-height: 64dvh;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding: 14vh 16px 22vh;
+  text-align: center;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 82%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 82%,
+    transparent 100%
+  );
+  scrollbar-width: none;
+}
+
+.kantok-lyrics-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.kantok-lyric-line {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.5vw, 1.85rem);
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--k-text-muted);
+  transition: color 240ms ease, transform 240ms ease, opacity 240ms ease;
+  cursor: pointer;
+  max-width: 780px;
+}
+
+.kantok-lyric-line.past {
+  opacity: 0.34;
+}
+
+.kantok-lyric-line.upcoming {
+  color: #b4b9c5;
+  opacity: 0.72;
+}
+
+.kantok-lyric-line.active {
+  font-size: clamp(1.75rem, 3.6vw, 2.85rem);
+  font-weight: 800;
+  color: var(--k-amber);
+  opacity: 1;
+  transform: scale(1.02);
+  text-shadow: 0 0 36px rgba(255, 179, 67, 0.25);
+}
+
+.kantok-notice-bar {
+  width: 100%;
+  max-width: 920px;
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.kantok-pill-notice {
+  font-size: 0.76rem;
+  color: var(--k-text-secondary);
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kantok-pill-notice.warn {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.12);
+}
+
+/* ==========================================================================
+   Bottom Unified Transport & Voice Dock
+   ========================================================================== */
+.kantok-dock {
+  background: var(--k-surface);
+  border-top: 1px solid var(--k-border);
+  padding: 14px 24px max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kantok-progress-wrap {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--k-text-secondary);
+}
+
+.kantok-progress-wrap span:last-child {
+  text-align: right;
+}
+
+input[type='range'].k-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #2f3239;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].k-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--k-amber);
+  border: 2px solid #101113;
+  box-shadow: 0 0 10px var(--k-amber-glow);
+  cursor: pointer;
+}
+
+.kantok-controls-row {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+}
+
+.kantok-controls-left,
+.kantok-controls-center,
+.kantok-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kantok-controls-center {
+  justify-content: center;
+}
+
+.kantok-controls-right {
+  justify-content: flex-end;
+}
+
+.k-vol-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 112px;
+}
+
+.k-vol-label {
+  font-size: 0.74rem;
+  color: var(--k-text-secondary);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Song Picker Modal (3-Step Flow)
+   ========================================================================== */
+.k-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(8, 9, 11, 0.76);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.k-modal {
+  width: 100%;
+  max-width: 620px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 20px;
+  padding: 22px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.k-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.k-modal-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.k-option-card {
+  background: var(--k-bg);
+  border: 1px solid var(--k-border);
+  border-radius: 14px;
+  padding: 15px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.k-option-card:hover {
+  border-color: var(--k-border-strong);
+}
+
+.k-option-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-bottom: 5px;
+}
+
+.k-badge-ready {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--k-success);
+}
+
+.k-badge-processed {
+  background: var(--k-amber-soft);
+  color: var(--k-amber);
+}
+
+.k-badge-pending {
+  background: rgba(161, 165, 176, 0.14);
+  color: var(--k-text-secondary);
+}
+
+.k-option-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--k-text);
+}
+
+.k-option-desc {
+  font-size: 0.78rem;
+  color: var(--k-text-secondary);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+/* Lab Banner (internal diagnostics bar) */
+.kantok-lab-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 18px;
+  background: #1c1d20;
+  border-bottom: 1px solid rgba(255, 179, 67, 0.3);
+}
+
+@media (max-width: 900px) {
+  .kantok-controls-row {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .kantok-controls-left,
+  .kantok-controls-right {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .kantok-song-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .kantok-topbar {
+    padding: 0 12px;
+  }
+  .kantok-dock {
+    padding: 12px 14px max(14px, env(safe-area-inset-bottom));
+  }
+  .k-option-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

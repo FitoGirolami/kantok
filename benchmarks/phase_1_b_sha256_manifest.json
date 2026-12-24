@@ -1,0 +1,370 @@
+﻿{
+    "snapshotId":  "phase_1_b_pre_phase_2_baseline",
+    "createdAt":  "2026-12-24T14:16:36.7130406-05:00",
+    "fileCount":  72,
+    "frontendTestsVerified":  "40/40 passed (vitest)",
+    "pythonTestsVerified":  "5/5 passed (pytest)",
+    "pilotPackagePreserved":  "corpus/procesados/14-ciudad-baig-n.rockvox",
+    "files":  [
+                  {
+                      "path":  ".gitignore",
+                      "sizeBytes":  925,
+                      "sha256":  "9861b0ec0328e4b0b6a41be07b036b5cdac437699faa58241ab1ff993f332ea1"
+                  },
+                  {
+                      "path":  "ARCHITECTURE.md",
+                      "sizeBytes":  10395,
+                      "sha256":  "f9dca8adc52944424442d16defa1637fe7851db02cabd484a172e1ca04cb238b"
+                  },
+                  {
+                      "path":  "AUDIO_ENGINE_RESEARCH.md",
+                      "sizeBytes":  12254,
+                      "sha256":  "5f80ea2f87c740dc2fcf8c8c2267538a2a67fd74009b2ed81fa2317883f5bfb2"
+                  },
+                  {
+                      "path":  "HARDWARE_DIAGNOSTIC.md",
+                      "sizeBytes":  5051,
+                      "sha256":  "52d2104ecd27e67907dd578b64c302fe882d9407040bb7a6b58aa65b8be46e8f"
+                  },
+                  {
+                      "path":  "index.html",
+                      "sizeBytes":  1110,
+                      "sha256":  "51097b77b460ce7451034dc4eb0046cfd90d0adcd7f11c8c4b7c31d9f1adfd51"
+                  },
+                  {
+                      "path":  "KNOWN_LIMITATIONS.md",
+                      "sizeBytes":  3852,
+                      "sha256":  "43b60341933f95a64515c1d3e18de798eff6955e1a3e221996d83b55d030762b"
+                  },
+                  {
+                      "path":  "LICENSES.md",
+                      "sizeBytes":  5892,
+                      "sha256":  "c680e4dae4e2a3aa639fec7e3b3b886caf416920842aa735479668acda60491d"
+                  },
+                  {
+                      "path":  "MUSIC_ENGINE_ARCHITECTURE.md",
+                      "sizeBytes":  4677,
+                      "sha256":  "6439bfffad5938b0143bff2d13b43662c41c0969bee8729f0bc00437117e18eb"
+                  },
+                  {
+                      "path":  "MUSIC_ENGINE_LICENSE_MATRIX.md",
+                      "sizeBytes":  4732,
+                      "sha256":  "7ea39b1c20712e27c46655b4f003f34174e6ae43060165df7d6f0cfd86decd15"
+                  },
+                  {
+                      "path":  "music-engine/requirements.txt",
+                      "sizeBytes":  440,
+                      "sha256":  "adf09f41eb4cf80afb863443ed33e60594cbb832704acccaaef7f9c08c9dc134"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/__init__.py",
+                      "sizeBytes":  289,
+                      "sha256":  "50e58cf42f4d2f3325f4878b238a327aefc91bd3b7b0dfd034abbec996b1d55c"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/analyzer.py",
+                      "sizeBytes":  14711,
+                      "sha256":  "d71ea00dbae3a1b592efa9f3f8de4566612de1dbd8fae14024b7d959aca94e0b"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/pipeline.py",
+                      "sizeBytes":  11572,
+                      "sha256":  "9677f3477af8f47502879c665be0598c31f183aa9764ccc2e085740664a42656"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/separator.py",
+                      "sizeBytes":  6242,
+                      "sha256":  "213d93e211cfb85ae178fb6a423e25078afa195101fc36d743ef629bd2daf81e"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/transcriber.py",
+                      "sizeBytes":  7040,
+                      "sha256":  "ec0b7cfc58f70811ee70eda56a303a0c14ebb3866d19d98806d5efb234aba278"
+                  },
+                  {
+                      "path":  "music-engine/rockvox_engine/utils.py",
+                      "sizeBytes":  4230,
+                      "sha256":  "84c6b6b44550ca457b591de47a96e3812d1866691e14ae246bd174f15727e058"
+                  },
+                  {
+                      "path":  "music-engine/run_pilot.py",
+                      "sizeBytes":  356,
+                      "sha256":  "231a842f7b1bc5861963e6a9e416fc011ac74e9af7e5de470229cdb8cb33eee1"
+                  },
+                  {
+                      "path":  "music-engine/tests/test_engine_synthetic.py",
+                      "sizeBytes":  3510,
+                      "sha256":  "16a0d04998f972fc876e9ccf0a8f7c3d00fc928229544410710f4e46b5030007"
+                  },
+                  {
+                      "path":  "package.json",
+                      "sizeBytes":  752,
+                      "sha256":  "dac407fdbb3fb665ebb0ab6a8d2eef803272ffa9f6a720271faf0c7452b07908"
+                  },
+                  {
+                      "path":  "PHASE_0_1_REPORT.md",
+                      "sizeBytes":  6444,
+                      "sha256":  "8ec421c8bf365e5d2c149646b8649e2e5c83f3e592a626fecedb987d7dd81aaa"
+                  },
+                  {
+                      "path":  "PHASE_I_B_PLAN.md",
+                      "sizeBytes":  3123,
+                      "sha256":  "78359f552a96f2de03b082d2726d8c13cbdbf72cbba4e42d1f82c87a2f79d653"
+                  },
+                  {
+                      "path":  "PHASE_II_READINESS_REPORT.md",
+                      "sizeBytes":  3434,
+                      "sha256":  "c6af6b960a99f3179a2f075604087e47cfad3c6cb61c7ca1633142bba9affbed"
+                  },
+                  {
+                      "path":  "PILOT_BENCHMARK.json",
+                      "sizeBytes":  5153,
+                      "sha256":  "51bc8a70ea474884bf33bee321e33b836557eb0680ea1ca281f8f004d5f14758"
+                  },
+                  {
+                      "path":  "PILOT_PROCESSING_REPORT.md",
+                      "sizeBytes":  5513,
+                      "sha256":  "abab1349f151c8ee11a61ecea9b8dce2437a8642819bdcfbaa8a2ecc9b576eae"
+                  },
+                  {
+                      "path":  "PILOT_QUALITY_ASSESSMENT.md",
+                      "sizeBytes":  3864,
+                      "sha256":  "9e7b1b6e80be8a61c10f7bbc69b5c54a78f209792553591dcd48fb368c1bee85"
+                  },
+                  {
+                      "path":  "PILOT_VALIDATION_CHECKLIST.md",
+                      "sizeBytes":  3995,
+                      "sha256":  "e72f8adfa2c635f1fb6c1ad2ccc89749a1b7f6bf12bda457e517c053e16a9238"
+                  },
+                  {
+                      "path":  "public/catalog/demo-catalog.json",
+                      "sizeBytes":  2166,
+                      "sha256":  "46a700f46e10a3aeead51100d1e467da58334c1169ced899158ca27eeebc27ee"
+                  },
+                  {
+                      "path":  "public/favicon.svg",
+                      "sizeBytes":  939,
+                      "sha256":  "a65899dbc2a6b0a5c5cc132843967902ee31a130cd2370912325aa559fb10623"
+                  },
+                  {
+                      "path":  "public/manifest.webmanifest",
+                      "sizeBytes":  592,
+                      "sha256":  "18519afc5a182528bb5b103537900087d27cd1a720f8b40836ff9f28ee2b2c96"
+                  },
+                  {
+                      "path":  "public/sw.js",
+                      "sizeBytes":  1348,
+                      "sha256":  "c6a258ab23b8aecdc9fa947ab24eecd756841f4f2af91f9d5377b24ca6552798"
+                  },
+                  {
+                      "path":  "public/worklets/pitch-detector.worklet.js",
+                      "sizeBytes":  9226,
+                      "sha256":  "110ddbae9a2920c6f0e0eb11b6c8b96868e3b05628ebb3359e614b55d67c50a2"
+                  },
+                  {
+                      "path":  "README.md",
+                      "sizeBytes":  4492,
+                      "sha256":  "6d439d7a5a1626e34bad1816f34ffa3d709408dbc9832a2ca18b10edf70e4717"
+                  },
+                  {
+                      "path":  "ROADMAP.md",
+                      "sizeBytes":  3677,
+                      "sha256":  "3b7dbb17ff47ad93e60d3a6cb5c52cfdb0b333d98c4c5d43723be0bb7a6a2595"
+                  },
+                  {
+                      "path":  "ROADMAP_V2.md",
+                      "sizeBytes":  3109,
+                      "sha256":  "66f045603341c377b4f6feabdd75a2145569a55e13efb613a126060becb6294f"
+                  },
+                  {
+                      "path":  "ROCKVOX_FORMAT_SPEC.md",
+                      "sizeBytes":  5313,
+                      "sha256":  "0c9bb849834f5c3ee17a2c99ccf1363354a4797cb357d8841900711b67566d88"
+                  },
+                  {
+                      "path":  "src/__tests__/feedbackGuard.test.ts",
+                      "sizeBytes":  2233,
+                      "sha256":  "11e04d61be7fbb837567bc5d425eb96d31c4f124c480431883caa3a838508ce8"
+                  },
+                  {
+                      "path":  "src/__tests__/mpm.test.ts",
+                      "sizeBytes":  1748,
+                      "sha256":  "cb8d213680df79bffcc946c803840778b4256578cf1e64b62dc585f9ae1684bc"
+                  },
+                  {
+                      "path":  "src/__tests__/musicTheory.test.ts",
+                      "sizeBytes":  1823,
+                      "sha256":  "3d2446163f7baef5cae832906ea54af6a19055b61188e08adcf6eee35e7a48c9"
+                  },
+                  {
+                      "path":  "src/__tests__/rockvox.test.ts",
+                      "sizeBytes":  3275,
+                      "sha256":  "053c659503acc39777fe230e362fa39e5f293ce3df3e838b6b0c2b9d8e7955c3"
+                  },
+                  {
+                      "path":  "src/__tests__/yin.test.ts",
+                      "sizeBytes":  2290,
+                      "sha256":  "a2e411c7a2fd89d35131a99bb74481a191461f7c5e28354628c3f2eb4b07c027"
+                  },
+                  {
+                      "path":  "src/App.tsx",
+                      "sizeBytes":  17791,
+                      "sha256":  "550849604fa5108eebaaf71b56e25fc3e87d3c99cee8a079fb8e26c27ca5945e"
+                  },
+                  {
+                      "path":  "src/audio/AudioLabEngine.ts",
+                      "sizeBytes":  38461,
+                      "sha256":  "b8e66011c5b884eb016aca650e3268cbc664e0d875dcf0e478dfce1853a951da"
+                  },
+                  {
+                      "path":  "src/audio/latencyCalibrator.ts",
+                      "sizeBytes":  3261,
+                      "sha256":  "7cc8e7d2659bf49f79cc6f0a8fa8ca032bd642109fe4b754ebd4e7e6c8e3e972"
+                  },
+                  {
+                      "path":  "src/components/BackingTrackPlayer.tsx",
+                      "sizeBytes":  6048,
+                      "sha256":  "1942261b2566f8e590cbf6572edee428de84d9612ce6151dc25367bb49b07cd4"
+                  },
+                  {
+                      "path":  "src/components/CalibrationLab.tsx",
+                      "sizeBytes":  5032,
+                      "sha256":  "cde8bf4d9f8eeed286a1173ec370d3ba4aa00cf693aa5bac5a1c291996806614"
+                  },
+                  {
+                      "path":  "src/components/CatalogPreview.tsx",
+                      "sizeBytes":  1421,
+                      "sha256":  "d3d8862ed50d4d77a06577dfd2553eeae708756038b4101274b94824649021f1"
+                  },
+                  {
+                      "path":  "src/components/Header.tsx",
+                      "sizeBytes":  1956,
+                      "sha256":  "cf6fe1358ae29b6192314cb49f2ec37f1419d4abe6abfd41bb71b609d6b54ef7"
+                  },
+                  {
+                      "path":  "src/components/KeyScaleSelector.tsx",
+                      "sizeBytes":  3493,
+                      "sha256":  "54cd586b82dc6202ae9356228ce08749b4bf34530704165212daa252b349c318"
+                  },
+                  {
+                      "path":  "src/components/LatencyDiagnostics.tsx",
+                      "sizeBytes":  5755,
+                      "sha256":  "6de7b829b15e30744833914a16de19d7bebdf31fce6de8d4960a225bcaa9bdd1"
+                  },
+                  {
+                      "path":  "src/components/MelodyRollCanvas.tsx",
+                      "sizeBytes":  5095,
+                      "sha256":  "b2edcbc4f2bcdda1219077829da8cacba07e858d0f3def83e4754a39abc40cd6"
+                  },
+                  {
+                      "path":  "src/components/MixerDeck.tsx",
+                      "sizeBytes":  8289,
+                      "sha256":  "1836f9fcbe49bd6b3b4cf830d7157f2b8db291161656134622505024fcfaa13f"
+                  },
+                  {
+                      "path":  "src/components/PitchTraceCanvas.tsx",
+                      "sizeBytes":  4826,
+                      "sha256":  "dbf06c85631a1640fbee9c96efca3cdff482d12d52f63e82f46baccb489f6f2c"
+                  },
+                  {
+                      "path":  "src/components/PitchTunerPanel.tsx",
+                      "sizeBytes":  6118,
+                      "sha256":  "25c8a1443c9efe1180da14618ca5fa1a130037bf7efbd4679e05a2dc7ae6cd2d"
+                  },
+                  {
+                      "path":  "src/components/RockvoxKaraokePanel.tsx",
+                      "sizeBytes":  21493,
+                      "sha256":  "19eab1fc32d164cb48a16bf0d8a259c7cfa9d558e8179a0fb97e5909c1247197"
+                  },
+                  {
+                      "path":  "src/dsp/feedbackGuard.ts",
+                      "sizeBytes":  4299,
+                      "sha256":  "a9bca516a2009b0516643891a5f32fa0290028fc53d1f824924d80cde02c2303"
+                  },
+                  {
+                      "path":  "src/dsp/mpm.ts",
+                      "sizeBytes":  3965,
+                      "sha256":  "02f669121faba5150acbc8a4fab606b80aff50a49890f4947b73de6317bf041e"
+                  },
+                  {
+                      "path":  "src/dsp/musicTheory.ts",
+                      "sizeBytes":  6226,
+                      "sha256":  "576f8f68ab081812797e2a8c7f289505493e0fafce31a2cb0dce85d1bffc2bcf"
+                  },
+                  {
+                      "path":  "src/dsp/syntheticSignals.ts",
+                      "sizeBytes":  9592,
+                      "sha256":  "03e3251c82046f36b107fd60b84d7e5b809846be2900b8ee8d3490e28fff80e8"
+                  },
+                  {
+                      "path":  "src/dsp/yin.ts",
+                      "sizeBytes":  3492,
+                      "sha256":  "fa2a1e17de3e3522ded3e4e3ad8907ca943690b70ab1411734d410b0ab233e29"
+                  },
+                  {
+                      "path":  "src/index.css",
+                      "sizeBytes":  16191,
+                      "sha256":  "3a13a84beb8f98317557f8aa7103fda6a57626c54d419fd6794a681fac588d80"
+                  },
+                  {
+                      "path":  "src/main.tsx",
+                      "sizeBytes":  561,
+                      "sha256":  "c475c0aa2ce38f541c8bb05eee00180c56b26ee936045c19d46560dd0cd18913"
+                  },
+                  {
+                      "path":  "src/rockvox/lrcParser.ts",
+                      "sizeBytes":  1921,
+                      "sha256":  "479c038014ce1b4fd6ff14c80f5b7fb939960da3d204f55ac854205b540b4c7a"
+                  },
+                  {
+                      "path":  "src/rockvox/melodyComparator.ts",
+                      "sizeBytes":  2477,
+                      "sha256":  "0d2f0701759deffbf13c39a5b8ddee626ca98e505ae76605c711c7b303c7197d"
+                  },
+                  {
+                      "path":  "src/rockvox/rockvoxLoader.ts",
+                      "sizeBytes":  18759,
+                      "sha256":  "e3e5271025590c7413718d8448de54b673870666fac5389cf284b06dee589303"
+                  },
+                  {
+                      "path":  "src/types/audio.ts",
+                      "sizeBytes":  2658,
+                      "sha256":  "c0281f8fd1f3f40da8024cd2cb8657e55b474ea1cf637c8a5f0f7a3ee4765713"
+                  },
+                  {
+                      "path":  "src/types/catalog.ts",
+                      "sizeBytes":  913,
+                      "sha256":  "56e581196628338304baceabc678b549f21495099563602e9b7dbbc0458dce4a"
+                  },
+                  {
+                      "path":  "src/types/rockvox.ts",
+                      "sizeBytes":  3486,
+                      "sha256":  "a6bf6c78046fbc45b638f02bcb814328d317aaf3c316beb2629a77356469b9dd"
+                  },
+                  {
+                      "path":  "src/vite-env.d.ts",
+                      "sizeBytes":  38,
+                      "sha256":  "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+                  },
+                  {
+                      "path":  "TEST_PLAN.md",
+                      "sizeBytes":  5151,
+                      "sha256":  "ec4fa297ac171a56f0e6c1e1e908f3a36ec3e1b1205928615641be38e53c8341"
+                  },
+                  {
+                      "path":  "tsconfig.json",
+                      "sizeBytes":  509,
+                      "sha256":  "d9729f1f3681a1c92b37c341d31c8d4c62f86e66021d71ab2713ad2934ff8b96"
+                  },
+                  {
+                      "path":  "vite.config.ts",
+                      "sizeBytes":  2543,
+                      "sha256":  "f18a2d1f1e7f0132c5c7cfaa004e026d5fe573d862c5e9305c4fd118b0c0ea98"
+                  },
+                  {
+                      "path":  "vitest.config.ts",
+                      "sizeBytes":  184,
+                      "sha256":  "5388f48197b9b98c6483a6e503487a483510c2459103cc57bd68e7f029e38212"
+                  }
+              ]
+}

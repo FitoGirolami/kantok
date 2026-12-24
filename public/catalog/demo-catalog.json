@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Catálogo de plantillas originales y señales sintéticas de prueba para ROCK & VOZ. No contiene obras, letras ni fonogramas protegidos por derechos de autor.",
+  "tracks": [
+    {
+      "id": "demo-rioplatense-em",
+      "title": "Ensayo Rioplatense (Base Sintética Original)",
+      "artist": "ROCK & VOZ Studio Lab",
+      "region": "Argentina (Estilo Rock Nacional)",
+      "license": "CC0-1.0 (Síntesis Procedural Local)",
+      "key": "E",
+      "scale": "minor",
+      "bpm": 116,
+      "durationSec": 32,
+      "sourceType": "synthetic",
+      "synthPreset": "rock-em-116",
+      "vocalRange": { "minNote": "E3", "maxNote": "G4" },
+      "lrcPath": null,
+      "midiMelodyPath": null,
+      "notes": "Progresión original Em - C - G - D generada localmente con Web Audio API para pruebas sin derechos de autor."
+    },
+    {
+      "id": "demo-andino-am",
+      "title": "Pulso Austral (Base Sintética Original)",
+      "artist": "ROCK & VOZ Studio Lab",
+      "region": "Chile (Estilo Post-Punk / Rock Chileno)",
+      "license": "CC0-1.0 (Síntesis Procedural Local)",
+      "key": "A",
+      "scale": "minor",
+      "bpm": 128,
+      "durationSec": 32,
+      "sourceType": "synthetic",
+      "synthPreset": "postpunk-am-128",
+      "vocalRange": { "minNote": "A3", "maxNote": "C5" },
+      "lrcPath": null,
+      "midiMelodyPath": null,
+      "notes": "Progresión original Am - F - C - G con bajo pulsante y pulso de batería sintetizado en tiempo real."
+    },
+    {
+      "id": "demo-balada-g",
+      "title": "Acústico de Estudio (Base Sintética Original)",
+      "artist": "ROCK & VOZ Studio Lab",
+      "region": "Latinoamérica (Balada Rock)",
+      "license": "CC0-1.0 (Síntesis Procedural Local)",
+      "key": "G",
+      "scale": "major",
+      "bpm": 92,
+      "durationSec": 32,
+      "sourceType": "synthetic",
+      "synthPreset": "ballad-g-92",
+      "vocalRange": { "minNote": "G3", "maxNote": "B4" },
+      "lrcPath": null,
+      "midiMelodyPath": null,
+      "notes": "Progresión original G - Em - C - D ideal para probar afinación sostenida y vibrato en notas largas."
+    }
+  ]
+}

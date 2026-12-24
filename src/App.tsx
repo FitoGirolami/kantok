@@ -1,0 +1,811 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLabEngine } from './audio/AudioLabEngine';
+import { BackingTrackPlayer } from './components/BackingTrackPlayer';
+import { CalibrationLab } from './components/CalibrationLab';
+import { CatalogPreview } from './components/CatalogPreview';
+import { Header } from './components/Header';
+import {
+  KantokKaraokeStage,
+  type SimpleVoicePreset,
+} from './components/KantokKaraokeStage';
+import { KantokLogo } from './components/KantokLogo';
+import { KantokVoicePanel } from './components/KantokVoicePanel';
+import { KeyScaleSelector } from './components/KeyScaleSelector';
+import { LatencyDiagnostics } from './components/LatencyDiagnostics';
+import { MixerDeck } from './components/MixerDeck';
+import { PitchTunerPanel } from './components/PitchTunerPanel';
+import type { PitchHistoryPoint } from './components/PitchTraceCanvas';
+import { RockvoxKaraokePanel } from './components/RockvoxKaraokePanel';
+import type { PreparationStage } from './components/SongPickerModal';
+import { analyzePitch } from './dsp/musicTheory';
+import { createDefaultRockVocalMatchProfile } from './dsp/vocalMatchAnalyzer';
+import {
+  detectBrowserLocale,
+  TRANSLATIONS,
+  type KantokLocale,
+} from './i18n/translations';
+import { findActiveMelodyNote } from './rockvox/melodyComparator';
+import {
+  buildSyntheticDemoRockvoxPackage,
+  loadRockvoxFromFileList,
+  loadRockvoxFromLocalDevServer,
+} from './rockvox/rockvoxLoader';
+import type {
+  CalibrationConfig,
+  LatencyMetrics,
+  MeterLevels,
+  MusicalKey,
+  MusicalScaleId,
+  PitchAlgorithm,
+  PitchDetectionFrame,
+  SafetyStatus,
+  TrackState,
+} from './types/audio';
+import type { CatalogManifest, CatalogTrack, SyntheticPresetId } from './types/catalog';
+import {
+  KANTOK_VOICE_PRESETS,
+  type KantokPitchConfig,
+  type KantokPitchTelemetry,
+  type KantokPresetId,
+  type KantokVoiceFxConfig,
+  type VocalMatchProfile,
+} from './types/kantokVoice';
+import type {
+  LoadedRockvoxPackage,
+  RockvoxLyricsLine,
+  RockvoxStemMode,
+} from './types/rockvox';
+
+const INITIAL_LATENCY: LatencyMetrics = {
+  sampleRate: 48000,
+  renderQuantumFrames: 128,
+  renderQuantumMs: 2.67,
+  analysisWindowFrames: 2048,
+  analysisWindowMs: 42.7,
+  hopSizeFrames: 512,
+  hopSizeMs: 10.7,
+  baseLatencyMs: null,
+  outputLatencyMs: null,
+  estimatedOutputChainMs: 18,
+  estimatedRoundTripMs: null,
+  measuredRoundTripMs: null,
+  measuredPeakRatio: null,
+  measuredAtIso: null,
+  crossOriginIsolated: typeof window !== 'undefined' ? Boolean(window.crossOriginIsolated) : false,
+  platformSummary: 'Inicializando motor Web Audio...',
+  browserAudioWorkletSupported:
+    typeof window !== 'undefined' && typeof AudioWorkletNode !== 'undefined',
+};
+
+const INITIAL_SAFETY: SafetyStatus = {
+  monitoringEnabled: false,
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+  clippingMic: false,
+  clippingMaster: false,
+  feedbackRiskDetected: false,
+  feedbackFrequencyHz: null,
+  feedbackAutoMuteCount: 0,
+  limiterReductionDb: 0,
+  noiseGateDb: -48,
+  highPassHz: 80,
+};
+
+const INITIAL_TRACK: TrackState = {
+  loaded: false,
+  title: 'Sin pista cargada',
+  subtitle: 'Carga un archivo local (WAV/MP3/OGG/FLAC) o genera una base sintética',
+  sourceType: 'none',
+  isPlaying: false,
+  currentTimeSec: 0,
+  durationSec: 0,
+  sampleRate: null,
+  channels: null,
+};
+
+const INITIAL_METERS: MeterLevels = {
+  micRmsDb: -96,
+  micPeakDb: -96,
+  trackRmsDb: -96,
+  trackPeakDb: -96,
+  masterRmsDb: -96,
+  masterPeakDb: -96,
+};
+
+export default function App() {
+  const engineRef = useRef<AudioLabEngine | null>(null);
+
+  // Fase III — Vista principal KANTOK vs Laboratorio técnico interno (?lab=1)
+  const [viewMode, setViewMode] = useState<'kantok' | 'lab'>(() => {
+    if (typeof window === 'undefined') return 'kantok';
+    return new URLSearchParams(window.location.search).get('lab') === '1' ? 'lab' : 'kantok';
+  });
+  const [locale, setLocale] = useState<KantokLocale>(() => detectBrowserLocale());
+  const [prepStage, setPrepStage] = useState<PreparationStage>('idle');
+  const t = TRANSLATIONS[locale];
+
+  const [selectedKey, setSelectedKey] = useState<MusicalKey>('E');
+  const [selectedScale, setSelectedScale] = useState<MusicalScaleId>('minor');
+  const [algorithm, setAlgorithm] = useState<PitchAlgorithm>('yin');
+
+  const [micActive, setMicActive] = useState(false);
+  const [micVolume, setMicVolume] = useState(0.85);
+  const [trackVolume, setTrackVolume] = useState(0.7);
+  const [loadingTrack, setLoadingTrack] = useState(false);
+
+  const [pitchFrame, setPitchFrame] = useState<PitchDetectionFrame | null>(null);
+  const [history, setHistory] = useState<PitchHistoryPoint[]>([]);
+  const [meters, setMeters] = useState<MeterLevels>(INITIAL_METERS);
+  const [safety, setSafety] = useState<SafetyStatus>(INITIAL_SAFETY);
+  const [track, setTrack] = useState<TrackState>(INITIAL_TRACK);
+  const [latency, setLatency] = useState<LatencyMetrics>(INITIAL_LATENCY);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [catalogTracks, setCatalogTracks] = useState<CatalogTrack[]>([]);
+  const [rockvoxPkg, setRockvoxPkg] = useState<LoadedRockvoxPackage | null>(null);
+  const [guideVocalEnabled, setGuideVocalEnabled] = useState(false);
+  const [guideVocalVolume, setGuideVocalVolume] = useState(0.65);
+  const [stemMode, setStemMode] = useState<RockvoxStemMode>('karaoke_mix');
+
+  // Estado KANTOK Voice (Fase II — Corrección Vocal y Vocal Match)
+  const [activePreset, setActivePreset] = useState<KantokPresetId>('rock_studio');
+  const [kantokPitch, setKantokPitch] = useState<KantokPitchConfig>({
+    enabled: true,
+    mode: 'melody',
+    key: 'E',
+    scale: 'minor',
+    intensity: 72,
+    retuneSpeedMs: 65,
+    naturalness: 62,
+    octaveAdapt: true,
+    formantPreserve: true,
+    noiseGateDb: -48,
+    latencyCompensationMs: 28,
+  });
+  const [kantokFx, setKantokFx] = useState<KantokVoiceFxConfig>({
+    vocalMatchEnabled: true,
+    vocalMatchIntensity: 75,
+    reverbAmount: 28,
+    compressionAmount: 62,
+    abMode: 'processed',
+  });
+  const [kantokTelemetry, setKantokTelemetry] = useState<KantokPitchTelemetry>({
+    inputFreqHz: null,
+    targetFreqHz: null,
+    appliedCents: 0,
+    pitchRatio: 1,
+    voiced: false,
+    unvoicedBypass: true,
+    bypassed: false,
+    algorithmicLatencyMs: 28.33,
+    referenceSource: 'none',
+  });
+  const [vocalMatchProfile, setVocalMatchProfile] = useState<VocalMatchProfile>(() =>
+    createDefaultRockVocalMatchProfile()
+  );
+
+  const [calibration, setCalibration] = useState<CalibrationConfig>({
+    enabled: false,
+    waveform: 'vocal_formant',
+    midiNote: 69,
+    detuneCents: 0,
+    gain: 0.35,
+    audibleMonitor: false,
+  });
+
+  // Mantener refs actualizadas para el callback de pitch sin recrear el motor
+  const keyRef = useRef<MusicalKey>(selectedKey);
+  const scaleRef = useRef<MusicalScaleId>(selectedScale);
+  keyRef.current = selectedKey;
+  scaleRef.current = selectedScale;
+
+  useEffect(() => {
+    const engine = new AudioLabEngine({
+      onPitchFrame: (frame) => {
+        setPitchFrame(frame);
+        const now = performance.now();
+        let midiFloat: number | null = null;
+        let inScale = false;
+        if (frame.voiced && frame.frequency !== null) {
+          const parsed = analyzePitch(frame.frequency, keyRef.current, scaleRef.current);
+          midiFloat = parsed.midiFloat;
+          inScale = parsed.inScale;
+        }
+        setHistory((prev) => {
+          const cutoff = now - 6500;
+          const next = prev.filter((pt) => pt.timeMs >= cutoff);
+          next.push({ timeMs: now, midiFloat, inScale });
+          return next.length > 360 ? next.slice(next.length - 360) : next;
+        });
+      },
+      onMeters: (m) => setMeters(m),
+      onSafetyChange: (s) => setSafety(s),
+      onTrackStateChange: (t) => setTrack(t),
+      onLatencyChange: (l) => setLatency(l),
+      onKantokTelemetry: (tel) => setKantokTelemetry(tel),
+      onVocalMatchProfile: (prof) => setVocalMatchProfile(prof),
+      onError: (msg) => setErrorBanner(msg),
+    });
+
+    engineRef.current = engine;
+    setLatency(engine.getLatencyMetrics());
+
+    return () => {
+      void engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Cargar catálogo JSON local de demostración (solo bases sintéticas CC0)
+  useEffect(() => {
+    fetch(`${import.meta.env.BASE_URL}catalog/demo-catalog.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((manifest: CatalogManifest | null) => {
+        if (manifest?.tracks) {
+          setCatalogTracks(manifest.tracks);
+        }
+      })
+      .catch(() => {
+        // Sin catálogo externo disponible
+      });
+  }, []);
+
+  // Sincronizar tonalidad/escala con KANTOK Pitch Engine
+  useEffect(() => {
+    setKantokPitch((prev) => ({ ...prev, key: selectedKey, scale: selectedScale }));
+    engineRef.current?.setKantokPitchConfig({ key: selectedKey, scale: selectedScale });
+  }, [selectedKey, selectedScale]);
+
+  // Alimentar continuamente la nota melódica de referencia (melody.json) con compensación de latencia
+  useEffect(() => {
+    if (!rockvoxPkg || rockvoxPkg.melody.notes.length === 0) {
+      engineRef.current?.setKantokMelodyHint(null, 0);
+      return;
+    }
+    const compSec = (latency.outputLatencyMs ?? 15) / 1000 + 0.028;
+    const lookupTime = Math.max(0, track.currentTimeSec - compSec);
+    const activeNote = findActiveMelodyNote(rockvoxPkg.melody.notes, lookupTime);
+    engineRef.current?.setKantokMelodyHint(
+      activeNote ? activeNote.midiNote : null,
+      activeNote ? activeNote.confidence : 0
+    );
+  }, [rockvoxPkg, track.currentTimeSec, latency.outputLatencyMs]);
+
+  const handleKantokPitchChange = useCallback((patch: Partial<KantokPitchConfig>) => {
+    setActivePreset('custom');
+    setKantokPitch((prev) => {
+      const next = { ...prev, ...patch };
+      engineRef.current?.setKantokPitchConfig(next);
+      return next;
+    });
+  }, []);
+
+  const handleKantokFxChange = useCallback((patch: Partial<KantokVoiceFxConfig>) => {
+    if (patch.abMode === undefined) {
+      setActivePreset('custom');
+    }
+    setKantokFx((prev) => {
+      const next = { ...prev, ...patch };
+      engineRef.current?.setKantokFxConfig(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectKantokPreset = useCallback((presetId: Exclude<KantokPresetId, 'custom'>) => {
+    const preset = KANTOK_VOICE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePreset(preset.id);
+    setKantokPitch((prev) => {
+      const next = { ...prev, ...preset.pitch };
+      engineRef.current?.setKantokPitchConfig(next);
+      return next;
+    });
+    setKantokFx((prev) => {
+      const next = { ...prev, ...preset.fx };
+      engineRef.current?.setKantokFxConfig(next);
+      return next;
+    });
+  }, []);
+
+  // Mapeo simplificado de 3 presets visibles en KANTOK (Natural / Studio / Intensa)
+  const simplePreset: SimpleVoicePreset =
+    activePreset === 'natural'
+      ? 'natural'
+      : activePreset === 'intensa'
+        ? 'intensa'
+        : 'studio';
+
+  const handleSimplePresetChange = useCallback(
+    (preset: SimpleVoicePreset) => {
+      const map: Record<SimpleVoicePreset, Exclude<KantokPresetId, 'custom'>> = {
+        natural: 'natural',
+        studio: 'rock_studio',
+        intensa: 'intensa',
+      };
+      handleSelectKantokPreset(map[preset]);
+    },
+    [handleSelectKantokPreset]
+  );
+
+  // En KANTOK principal, activar el micrófono habilita automáticamente asistencia vocal y monitorización segura
+  const handleToggleMicAutoAssist = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+
+    if (micActive) {
+      engine.disableMicrophone();
+      setMicActive(false);
+    } else {
+      if (calibration.enabled) {
+        setCalibration((prev) => ({ ...prev, enabled: false }));
+        await engine.updateCalibration({ enabled: false });
+      }
+      const ok = await engine.enableMicrophone();
+      setMicActive(ok);
+      if (ok) {
+        engine.setKantokPitchConfig({ ...kantokPitch, enabled: true });
+        engine.setKantokFxConfig({
+          ...kantokFx,
+          vocalMatchEnabled: true,
+          abMode: 'processed',
+        });
+        setKantokPitch((prev) => ({ ...prev, enabled: true }));
+        setKantokFx((prev) => ({ ...prev, vocalMatchEnabled: true, abMode: 'processed' }));
+        engine.setMonitoringEnabled(true);
+      }
+    }
+  }, [micActive, calibration.enabled, kantokPitch, kantokFx]);
+
+  const noteAnalysis = useMemo(() => {
+    if (!pitchFrame?.voiced || pitchFrame.frequency === null) return null;
+    return analyzePitch(pitchFrame.frequency, selectedKey, selectedScale);
+  }, [pitchFrame, selectedKey, selectedScale]);
+
+  const handleToggleMic = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+
+    if (micActive) {
+      engine.disableMicrophone();
+      setMicActive(false);
+    } else {
+      // Apagar calibración si estaba activa
+      if (calibration.enabled) {
+        setCalibration((prev) => ({ ...prev, enabled: false }));
+        await engine.updateCalibration({ enabled: false });
+      }
+      const ok = await engine.enableMicrophone();
+      setMicActive(ok);
+    }
+  }, [micActive, calibration.enabled]);
+
+  const handleToggleEchoCancellation = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const nextAec = !safety.echoCancellation;
+    if (micActive) {
+      const ok = await engine.enableMicrophone({ echoCancellation: nextAec });
+      setMicActive(ok);
+    } else {
+      setSafety((prev) => ({ ...prev, echoCancellation: nextAec }));
+    }
+  }, [micActive, safety.echoCancellation]);
+
+  const handleAlgorithmChange = useCallback((alg: PitchAlgorithm) => {
+    setAlgorithm(alg);
+    engineRef.current?.setPitchAlgorithm(alg);
+  }, []);
+
+  const handleCalibrationChange = useCallback(
+    async (partial: Partial<CalibrationConfig>) => {
+      const next = { ...calibration, ...partial };
+      setCalibration(next);
+      setErrorBanner(null);
+      if (next.enabled && micActive) {
+        engineRef.current?.disableMicrophone();
+        setMicActive(false);
+      }
+      await engineRef.current?.updateCalibration(next);
+    },
+    [calibration, micActive]
+  );
+
+  const handleUploadFile = useCallback(async (file: File) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+    setLoadingTrack(true);
+    setPrepStage('decoding');
+    try {
+      const ok = await engine.loadLocalAudioFile(file);
+      if (ok) {
+        setRockvoxPkg(null);
+        setGuideVocalEnabled(false);
+        setPrepStage('ready');
+      } else {
+        setPrepStage('idle');
+      }
+    } finally {
+      setLoadingTrack(false);
+    }
+  }, []);
+
+  const handleLoadSynthetic = useCallback(async (preset: SyntheticPresetId) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+    setLoadingTrack(true);
+    try {
+      await engine.loadSyntheticBackingTrack(preset);
+    } finally {
+      setLoadingTrack(false);
+    }
+  }, []);
+
+  const handleSelectCatalogTrack = useCallback(
+    async (item: CatalogTrack) => {
+      setSelectedKey(item.key);
+      setSelectedScale(item.scale);
+      if (item.synthPreset) {
+        await handleLoadSynthetic(item.synthPreset);
+      }
+    },
+    [handleLoadSynthetic]
+  );
+
+  const handleSelectRockvoxDirectory = useCallback(async (files: FileList) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+    setLoadingTrack(true);
+    setPrepStage('reading');
+    try {
+      const parsed = await loadRockvoxFromFileList(files);
+      setRockvoxPkg(parsed.pkg);
+      setGuideVocalEnabled(false);
+      setStemMode('karaoke_mix');
+      setSelectedKey(parsed.pkg.manifest.metadata.key);
+      setSelectedScale(parsed.pkg.manifest.metadata.scale);
+      setPrepStage('decoding');
+
+      await engine.loadRockvoxAudioFiles(
+        parsed.instrumentalFile,
+        parsed.vocalsFile,
+        parsed.pkg.manifest.metadata.title,
+        `ROCKVOX v${parsed.pkg.manifest.schemaVersion} · ${parsed.pkg.manifest.metadata.artist}`,
+        parsed.extraStemFiles
+      );
+      setPrepStage('ready');
+    } catch (err) {
+      setPrepStage('idle');
+      setErrorBanner(
+        err instanceof Error ? err.message : 'No se pudo cargar el paquete ROCKVOX.'
+      );
+    } finally {
+      setLoadingTrack(false);
+    }
+  }, []);
+
+  const handleLoadSyntheticRockvox = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+    setLoadingTrack(true);
+    setPrepStage('decoding');
+    try {
+      const ctx = await engine.ensureContext(false);
+      const built = await buildSyntheticDemoRockvoxPackage(ctx.sampleRate);
+      setPrepStage('analyzing');
+      await engine.loadRockvoxBuffers(
+        built.instrumentalBuffer,
+        built.vocalsBuffer,
+        built.pkg.manifest.metadata.title,
+        'Paquete ROCKVOX sintético CC0 · Instrumental + Voz guía + Letras + Melodía'
+      );
+      setRockvoxPkg(built.pkg);
+      setGuideVocalEnabled(false);
+      setStemMode('karaoke_mix');
+      setSelectedKey(built.pkg.manifest.metadata.key);
+      setSelectedScale(built.pkg.manifest.metadata.scale);
+      setPrepStage('ready');
+    } catch (err) {
+      setPrepStage('idle');
+      setErrorBanner(
+        err instanceof Error ? err.message : 'No se pudo generar el paquete ROCKVOX de prueba.'
+      );
+    } finally {
+      setLoadingTrack(false);
+    }
+  }, []);
+
+  const handleLoadLocalDevPilot = useCallback(async (signal?: AbortSignal) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setErrorBanner(null);
+    setLoadingTrack(true);
+    setPrepStage('reading');
+    try {
+      const parsed = await loadRockvoxFromLocalDevServer(undefined, signal);
+      if (signal?.aborted) return;
+
+      // Mostrar de inmediato metadatos, letras, melodía y estado SHA-256 mientras decodifica el audio
+      setRockvoxPkg(parsed.pkg);
+      setGuideVocalEnabled(false);
+      setStemMode('karaoke_mix');
+      setSelectedKey(parsed.pkg.manifest.metadata.key);
+      setSelectedScale(parsed.pkg.manifest.metadata.scale);
+      setPrepStage('decoding');
+
+      const currentEngine = engineRef.current;
+      if (!currentEngine || signal?.aborted) return;
+
+      await currentEngine.loadRockvoxAudioFiles(
+        parsed.instrumentalFile,
+        parsed.vocalsFile,
+        parsed.pkg.manifest.metadata.title,
+        `ROCKVOX Piloto Local · ${parsed.pkg.manifest.metadata.artist}`,
+        parsed.extraStemFiles
+      );
+      if (!signal?.aborted) setPrepStage('ready');
+    } catch (err) {
+      if (signal?.aborted) return;
+      setPrepStage('idle');
+      setErrorBanner(
+        err instanceof Error ? err.message : 'No se pudo cargar el paquete piloto local.'
+      );
+    } finally {
+      if (!signal?.aborted) {
+        setLoadingTrack(false);
+      }
+    }
+  }, []);
+
+  // Autocarga opcional del paquete piloto local SOLO en servidor de desarrollo (?pilot=1)
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('pilot') !== '1') return;
+
+    const controller = new AbortController();
+    void handleLoadLocalDevPilot(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [handleLoadLocalDevPilot]);
+
+  if (viewMode === 'kantok') {
+    return (
+      <KantokKaraokeStage
+        locale={locale}
+        t={t}
+        track={track}
+        rockvoxPkg={rockvoxPkg}
+        micActive={micActive}
+        micVolume={micVolume}
+        trackVolume={trackVolume}
+        guideVocalEnabled={guideVocalEnabled}
+        safety={safety}
+        simplePreset={simplePreset}
+        loading={loadingTrack}
+        prepStage={prepStage}
+        errorBanner={errorBanner}
+        showLocalDevPilot={Boolean(import.meta.env.DEV)}
+        onLocaleChange={setLocale}
+        onOpenLab={() => setViewMode('lab')}
+        onPlay={() => void engineRef.current?.playTrack()}
+        onPause={() => engineRef.current?.pauseTrack()}
+        onRestart={() => engineRef.current?.seekTrack(0)}
+        onSeek={(sec) => engineRef.current?.seekTrack(sec)}
+        onToggleMicWithAutoAssist={() => void handleToggleMicAutoAssist()}
+        onMicVolumeChange={(v) => {
+          setMicVolume(v);
+          engineRef.current?.setMicVolume(v);
+        }}
+        onTrackVolumeChange={(v) => {
+          setTrackVolume(v);
+          engineRef.current?.setTrackVolume(v);
+        }}
+        onSimplePresetChange={handleSimplePresetChange}
+        onToggleGuideVocal={() => {
+          const next = !guideVocalEnabled;
+          setGuideVocalEnabled(next);
+          engineRef.current?.setGuideVocalEnabled(next);
+        }}
+        onSelectRockvoxFolder={(files) => void handleSelectRockvoxDirectory(files)}
+        onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
+        onSelectAudioFile={(file) => void handleUploadFile(file)}
+        onSelectLocalDevPilot={
+          import.meta.env.DEV ? () => void handleLoadLocalDevPilot() : undefined
+        }
+        onDismissError={() => setErrorBanner(null)}
+      />
+    );
+  }
+
+  return (
+    <div>
+      <div className="kantok-lab-banner">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <KantokLogo size={26} />
+          <strong style={{ fontSize: '0.85rem', letterSpacing: '0.06em' }}>
+            KANTOK · MODO LABORATORIO TÉCNICO DE DIAGNÓSTICO
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="k-btn k-btn-amber"
+          style={{ padding: '6px 14px', fontSize: '0.8rem' }}
+          onClick={() => setViewMode('kantok')}
+        >
+          {t.backToKantok}
+        </button>
+      </div>
+      <div className="studio-shell">
+      <Header
+        micActive={micActive}
+        calibrationActive={calibration.enabled}
+        latency={latency}
+        safety={safety}
+      />
+
+      {errorBanner && (
+        <div className="alert-box alert-danger" role="alert">
+          <div style={{ flex: 1 }}>{errorBanner}</div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setErrorBanner(null)}
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
+
+      <main className="studio-grid">
+        {/* Columna izquierda: Afinador + Mezclador + Calibración */}
+        <div className="studio-col">
+          <PitchTunerPanel
+            frame={pitchFrame}
+            analysis={noteAnalysis}
+            history={history}
+            selectedKey={selectedKey}
+            selectedScale={selectedScale}
+            algorithm={algorithm}
+            onAlgorithmChange={handleAlgorithmChange}
+          />
+
+          <KantokVoicePanel
+            pitchConfig={kantokPitch}
+            fxConfig={kantokFx}
+            activePreset={activePreset}
+            telemetry={kantokTelemetry}
+            vocalMatchProfile={vocalMatchProfile}
+            monitoringEnabled={safety.monitoringEnabled}
+            micActive={micActive}
+            micVolume={micVolume}
+            trackVolume={trackVolume}
+            hasRockvoxMelody={Boolean(rockvoxPkg && rockvoxPkg.melody.notes.length > 0)}
+            onSelectPreset={handleSelectKantokPreset}
+            onPitchChange={handleKantokPitchChange}
+            onFxChange={handleKantokFxChange}
+            onMicVolumeChange={(v) => {
+              setMicVolume(v);
+              engineRef.current?.setMicVolume(v);
+            }}
+            onTrackVolumeChange={(v) => {
+              setTrackVolume(v);
+              engineRef.current?.setTrackVolume(v);
+            }}
+            onEnableMonitoringQuick={() => engineRef.current?.setMonitoringEnabled(true)}
+          />
+
+          <MixerDeck
+            micActive={micActive}
+            micVolume={micVolume}
+            trackVolume={trackVolume}
+            meters={meters}
+            safety={safety}
+            onToggleMic={handleToggleMic}
+            onMicVolumeChange={(v) => {
+              setMicVolume(v);
+              engineRef.current?.setMicVolume(v);
+            }}
+            onTrackVolumeChange={(v) => {
+              setTrackVolume(v);
+              engineRef.current?.setTrackVolume(v);
+            }}
+            onToggleMonitoring={() =>
+              engineRef.current?.setMonitoringEnabled(!safety.monitoringEnabled)
+            }
+            onToggleEchoCancellation={handleToggleEchoCancellation}
+            onNoiseGateChange={(db) => engineRef.current?.setNoiseGateDb(db)}
+            onHighPassChange={(hz) => engineRef.current?.setHighPassHz(hz)}
+          />
+
+          <CalibrationLab config={calibration} onChange={handleCalibrationChange} />
+        </div>
+
+        {/* Columna derecha: Paquete ROCKVOX + Reproductor + Tonalidad + Latencia + Catálogo */}
+        <div className="studio-col">
+          <RockvoxKaraokePanel
+            pkg={rockvoxPkg}
+            currentTimeSec={track.currentTimeSec}
+            guideVocalEnabled={guideVocalEnabled}
+            guideVocalVolume={guideVocalVolume}
+            stemMode={stemMode}
+            userNoteAnalysis={noteAnalysis}
+            loading={loadingTrack}
+            onSelectDirectory={(files) => void handleSelectRockvoxDirectory(files)}
+            onLoadSyntheticPackage={() => void handleLoadSyntheticRockvox()}
+            onLoadLocalPilot={import.meta.env.DEV ? () => void handleLoadLocalDevPilot() : undefined}
+            onToggleGuideVocal={() => {
+              const next = !guideVocalEnabled;
+              setGuideVocalEnabled(next);
+              engineRef.current?.setGuideVocalEnabled(next);
+            }}
+            onGuideVocalVolumeChange={(v) => {
+              setGuideVocalVolume(v);
+              engineRef.current?.setGuideVocalVolume(v);
+            }}
+            onStemModeChange={(mode) => {
+              setStemMode(mode);
+              void engineRef.current?.setRockvoxStemMode(mode);
+            }}
+            onLyricsUpdate={(lines: RockvoxLyricsLine[]) => {
+              setRockvoxPkg((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      lyrics: { ...prev.lyrics, lines, lineCount: lines.length },
+                    }
+                  : prev
+              );
+            }}
+          />
+
+          <BackingTrackPlayer
+            track={track}
+            loadingTrack={loadingTrack}
+            onUploadFile={handleUploadFile}
+            onLoadSynthetic={handleLoadSynthetic}
+            onPlay={() => void engineRef.current?.playTrack()}
+            onPause={() => engineRef.current?.pauseTrack()}
+            onStop={() => engineRef.current?.stopTrack()}
+            onSeek={(t) => engineRef.current?.seekTrack(t)}
+          />
+
+          <KeyScaleSelector
+            selectedKey={selectedKey}
+            selectedScale={selectedScale}
+            onKeyChange={setSelectedKey}
+            onScaleChange={setSelectedScale}
+          />
+
+          <LatencyDiagnostics
+            metrics={latency}
+            micActive={micActive}
+            onMeasureRoundTrip={() => engineRef.current!.measureRoundTripLatency()}
+            onRefreshMetrics={() => {
+              if (engineRef.current) setLatency(engineRef.current.getLatencyMetrics());
+            }}
+          />
+
+          {catalogTracks.length > 0 && (
+            <CatalogPreview
+              tracks={catalogTracks}
+              onSelectTrack={(t) => void handleSelectCatalogTrack(t)}
+            />
+          )}
+        </div>
+      </main>
+
+      <footer className="footer-note">
+        KANTOK · Laboratorio Técnico Interno (Motores DSP Fases I–II preservados) · Procesamiento
+        100% local en navegador · https://kantok.app
+      </footer>
+      </div>
+    </div>
+  );
+}

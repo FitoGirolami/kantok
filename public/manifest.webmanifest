@@ -1,0 +1,20 @@
+{
+  "name": "KANTOK — Intelligent Music & Vocal Studio",
+  "short_name": "KANTOK",
+  "description": "Any song. Your voice. AI Karaoke with real-time local vocal pitch correction and acoustic adaptation.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101113",
+  "theme_color": "#101113",
+  "orientation": "any",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
