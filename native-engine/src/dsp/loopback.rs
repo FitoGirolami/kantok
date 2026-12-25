@@ -69,6 +69,18 @@ impl LoopbackCalibrator {
         self.done
     }
 
+    #[inline]
+    pub fn capture_slice(&self) -> &[f32; CAPTURE_LEN] {
+        &self.capture
+    }
+
+    /// Analiza un buffer capturado externo usando exactamente el mismo chirp de referencia.
+    pub fn analyze_external(sample_rate: u32, capture: &[f32; CAPTURE_LEN]) -> LoopbackMeasurement {
+        let mut ref_cal = Self::new(sample_rate as f32);
+        ref_cal.capture.copy_from_slice(capture);
+        ref_cal.analyze(sample_rate)
+    }
+
     /// Llamado en cada muestra del callback RT (0 asignaciones).
     #[inline]
     pub fn step_rt(&mut self, mic_in: f32) -> f32 {

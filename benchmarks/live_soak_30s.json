@@ -1,0 +1,33 @@
+{
+  "asioActive": false,
+  "backendType": "wasapi_shared",
+  "bufferSize": 32,
+  "checkpoints": [
+    {
+      "callbackCpuPct": 8.57,
+      "callbacksTotal": 1501,
+      "deviceDisconnected": false,
+      "elapsedSec": 15,
+      "feedbackAutoMuteCount": 0,
+      "maxCallbackUs": 1921,
+      "xrunCount": 0
+    },
+    {
+      "callbackCpuPct": 6.13,
+      "callbacksTotal": 3001,
+      "deviceDisconnected": false,
+      "elapsedSec": 30,
+      "feedbackAutoMuteCount": 0,
+      "maxCallbackUs": 1921,
+      "xrunCount": 0
+    }
+  ],
+  "deviceDisconnected": false,
+  "durationActualSec": 30,
+  "durationRequestedSec": 30,
+  "maxCallbackUs": 1921,
+  "outputDevice": "Speakers (Scarlett Solo USB)",
+  "sampleRate": 44100,
+  "totalCallbacks": 3001,
+  "totalXruns": 0
+}

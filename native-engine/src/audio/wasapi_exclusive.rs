@@ -617,16 +617,21 @@ pub fn start_live_audio_session(
 
     let (def_out_probe, _) = probe_wasapi_default_periods();
     let reported_driver_latency_ms = def_out_probe.map(|(d, _, _, _)| d).unwrap_or(10.0);
-    let driver_mode = if out_name.to_lowercase().contains("focusrite") {
-        "WASAPI Focusrite (cpal Pro Audio)".to_string()
+    let driver_mode = if out_name.to_lowercase().contains("focusrite")
+        || out_name.to_lowercase().contains("scarlett")
+    {
+        "WASAPI Shared (Scarlett Solo USB genérico — NO ASIO)".to_string()
     } else {
-        "WASAPI (cpal Pro Audio)".to_string()
+        "WASAPI Shared (cpal Pro Audio — NO ASIO)".to_string()
     };
 
+    state.asio_active.store(false, Ordering::Release);
     if let Ok(mut meta) = state.meta.lock() {
+        meta.backend_type = "wasapi_shared".into();
         meta.driver_mode = driver_mode.clone();
         meta.output_device = out_name.clone();
         meta.input_device = in_name.clone();
+        meta.asio_driver_name = None;
         meta.reported_driver_latency_ms = reported_driver_latency_ms;
     }
 

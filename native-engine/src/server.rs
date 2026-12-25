@@ -1,10 +1,10 @@
 //! Puente HTTP local seguro en `127.0.0.1:47893` para integración transparente con `https://kantok.app`.
 //!
-//! Seguridad obligatoria:
-//! - Solo escucha en loopback (`127.0.0.1`), nunca en `0.0.0.0`.
-//! - Validación estricta de cabecera `Origin` (`https://kantok.app`, `http://localhost:*`, `http://127.0.0.1:*`).
-//! - Cabecera `Access-Control-Allow-Private-Network: true` para Chrome PNA desde HTTPS.
-//! - Autenticación explícita Bearer Token compartida con `corpus/procesados/.engine_token`.
+//! Incluye:
+//! - Telemetría explícita de backend (`backendType`: `asio` vs `wasapi_shared`, `asioActive`, `asioFallbackReason`)
+//! - Diagnóstico automático de dispositivos y selección de buffer estable (`GET /api/native/diagnostics`)
+//! - Procedimiento guiado y seguro de calibración loopback físico (`POST /api/native/calibrate`)
+//! - Tap lock-free de audio procesado hacia KANTOK Remote Companion (`GET/POST /api/native/companion-tap`)
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::audio::discover_all_audio_devices;
+use crate::benchmark::run_auto_diagnostics;
+use crate::dsp::loopback::{LoopbackCalibrator, LoopbackMeasurement, CAPTURE_LEN};
 use crate::dsp::playback::load_rockvox_package_offline;
 use crate::state::{pack_f32, unpack_f32, NativePreset, SharedEngineState};
 
@@ -45,6 +47,13 @@ struct ParamsBody {
     panic_mute: Option<bool>,
     #[serde(alias = "resetFeedbackMute", alias = "reset_feedback_mute")]
     reset_feedback_mute: Option<bool>,
+    #[serde(alias = "companionTapEnabled", alias = "companion_tap_enabled")]
+    companion_tap_enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CompanionTapToggleBody {
+    enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -55,11 +64,18 @@ struct NativeStatusResponse {
     ready: bool,
     stream_running: bool,
     device_disconnected: bool,
+    backend_type: String,
+    asio_active: bool,
+    asio_driver_name: Option<String>,
+    asio_fallback_reason: Option<String>,
+    asio_input_latency_frames: Option<i32>,
+    asio_output_latency_frames: Option<i32>,
     driver_mode: String,
     output_device: String,
     input_device: String,
     sample_rate: u32,
     buffer_size: u32,
+    recommended_stable_buffer: u32,
     reported_driver_latency_ms: f64,
     algorithmic_latency_ms: f32,
     active_song_id: Option<String>,
@@ -69,16 +85,19 @@ struct NativeStatusResponse {
     duration_sec: f64,
     mic_enabled: bool,
     guide_vocal_enabled: bool,
+    companion_tap_enabled: bool,
     panic_mute: bool,
     preset: &'static str,
     mic_volume: f32,
     music_volume: f32,
     callback_cpu_pct: f64,
     callback_time_us: u32,
+    max_callback_us: u32,
     xrun_count: u64,
     callbacks_total: u64,
     voiced: bool,
     applied_cents: f32,
+    last_loopback: Option<LoopbackMeasurement>,
     safety: NativeSafetyDto,
 }
 
@@ -139,6 +158,12 @@ fn add_cors_headers(
     ) {
         resp = resp.with_header(h);
     }
+    if let Ok(h) = Header::from_bytes(
+        "Access-Control-Expose-Headers",
+        "X-Sample-Rate, X-Frames, X-Asio-Active",
+    ) {
+        resp = resp.with_header(h);
+    }
     if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
         resp = resp.with_header(h);
     }
@@ -167,7 +192,6 @@ pub fn load_or_create_shared_token(corpus_dir: &Path) -> String {
             return trimmed.to_string();
         }
     }
-    // Generar token aleatorio pseudo-criptográfico sin dependencias adicionales
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -180,30 +204,103 @@ pub fn load_or_create_shared_token(corpus_dir: &Path) -> String {
     token
 }
 
+pub fn run_safe_loopback_measurement(state: &SharedEngineState) -> LoopbackMeasurement {
+    let sr = state.sample_rate.load(Ordering::Relaxed).max(44100);
+    // Seguridad acústica: guardar estado y silenciar monitoreo/reproducción durante el chirp (-12 dBFS)
+    let prev_mic = state.mic_enabled.swap(false, Ordering::AcqRel);
+    let prev_play = state.playing.swap(false, Ordering::AcqRel);
+
+    state.loopback_completed.store(false, Ordering::Release);
+    state.calibrate_request.store(true, Ordering::Release);
+
+    // Esperar a que el callback RT complete la ventana de 500 ms (timeout 1800 ms)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1800);
+    let mut completed = false;
+    while std::time::Instant::now() < deadline {
+        if state.loopback_completed.load(Ordering::Acquire) {
+            completed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // Restaurar estado seguro (dejar mic como estaba, sin auto-reproducir si hubo fallo)
+    state.mic_enabled.store(prev_mic, Ordering::Release);
+    state.playing.store(prev_play, Ordering::Release);
+
+    if !completed {
+        return LoopbackMeasurement {
+            detected: false,
+            sample_rate: sr,
+            measured_samples: None,
+            measured_ms: None,
+            peak_ratio: 0.0,
+            note: "El stream de audio no completó la ventana de captura de loopback en 1.8 s.".into(),
+        };
+    }
+
+    let mut copy = [0.0f32; CAPTURE_LEN];
+    for i in 0..CAPTURE_LEN {
+        copy[i] = unsafe { *state.loopback_box.data[i].get() };
+    }
+    let meas = LoopbackCalibrator::analyze_external(sr, &copy);
+    if let Ok(mut meta) = state.meta.lock() {
+        meta.last_loopback = Some(meas.clone());
+    }
+    meas
+}
+
 fn build_status(state: &SharedEngineState) -> NativeStatusResponse {
     let sr = state.sample_rate.load(Ordering::Relaxed).max(1);
     let playhead = state.playhead_frame.load(Ordering::Relaxed);
     let total = state.total_frames.load(Ordering::Relaxed);
     let meta = state.meta.lock().ok().map(|m| m.clone());
-    let (driver_mode, output_device, input_device, active_song_id, active_package_folder, drv_ms) =
-        match meta {
-            Some(m) => (
-                m.driver_mode,
-                m.output_device,
-                m.input_device,
-                m.active_song_id,
-                m.active_package_folder,
-                m.reported_driver_latency_ms,
-            ),
-            None => (
-                "unknown".into(),
-                "unknown".into(),
-                "unknown".into(),
-                None,
-                None,
-                0.0,
-            ),
-        };
+    let (
+        backend_type,
+        driver_mode,
+        output_device,
+        input_device,
+        asio_driver_name,
+        asio_fallback_reason,
+        asio_input_latency_frames,
+        asio_output_latency_frames,
+        active_song_id,
+        active_package_folder,
+        drv_ms,
+        rec_buf,
+        last_loopback,
+    ) = match meta {
+        Some(m) => (
+            m.backend_type,
+            m.driver_mode,
+            m.output_device,
+            m.input_device,
+            m.asio_driver_name,
+            m.asio_fallback_reason,
+            m.asio_input_latency_frames,
+            m.asio_output_latency_frames,
+            m.active_song_id,
+            m.active_package_folder,
+            m.reported_driver_latency_ms,
+            m.recommended_stable_buffer,
+            m.last_loopback,
+        ),
+        None => (
+            "unknown".into(),
+            "unknown".into(),
+            "unknown".into(),
+            "unknown".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            0.0,
+            64,
+            None,
+        ),
+    };
 
     NativeStatusResponse {
         service: "kantok-native-engine",
@@ -212,11 +309,18 @@ fn build_status(state: &SharedEngineState) -> NativeStatusResponse {
             && !state.device_disconnected.load(Ordering::Relaxed),
         stream_running: state.stream_running.load(Ordering::Relaxed),
         device_disconnected: state.device_disconnected.load(Ordering::Relaxed),
+        backend_type,
+        asio_active: state.asio_active.load(Ordering::Relaxed),
+        asio_driver_name,
+        asio_fallback_reason,
+        asio_input_latency_frames,
+        asio_output_latency_frames,
         driver_mode,
         output_device,
         input_device,
         sample_rate: sr,
         buffer_size: state.buffer_size.load(Ordering::Relaxed),
+        recommended_stable_buffer: rec_buf,
         reported_driver_latency_ms: drv_ms,
         algorithmic_latency_ms: (unpack_f32(state.algo_latency_ms_bits.load(Ordering::Relaxed))
             * 100.0)
@@ -229,16 +333,19 @@ fn build_status(state: &SharedEngineState) -> NativeStatusResponse {
         duration_sec: ((total as f64 / sr as f64) * 1000.0).round() / 1000.0,
         mic_enabled: state.mic_enabled.load(Ordering::Relaxed),
         guide_vocal_enabled: state.guide_vocal_enabled.load(Ordering::Relaxed),
+        companion_tap_enabled: state.companion_tap_enabled.load(Ordering::Relaxed),
         panic_mute: state.panic_mute.load(Ordering::Relaxed),
         preset: NativePreset::from_u32(state.preset_id.load(Ordering::Relaxed)).as_str(),
         mic_volume: unpack_f32(state.mic_volume_bits.load(Ordering::Relaxed)),
         music_volume: unpack_f32(state.music_volume_bits.load(Ordering::Relaxed)),
         callback_cpu_pct: (state.callback_cpu_pct_x100.load(Ordering::Relaxed) as f64) / 100.0,
         callback_time_us: state.callback_time_us.load(Ordering::Relaxed),
+        max_callback_us: state.max_callback_us.load(Ordering::Relaxed),
         xrun_count: state.xrun_count.load(Ordering::Relaxed),
         callbacks_total: state.callbacks_total.load(Ordering::Relaxed),
         voiced: state.voiced.load(Ordering::Relaxed),
         applied_cents: unpack_f32(state.applied_cents_bits.load(Ordering::Relaxed)),
+        last_loopback,
         safety: NativeSafetyDto {
             feedback_detected: state.feedback_detected.load(Ordering::Relaxed),
             feedback_auto_muted: state.feedback_auto_muted.load(Ordering::Relaxed),
@@ -270,13 +377,11 @@ pub fn run_control_server(
     );
 
     for mut req in server.incoming_requests() {
-        // Reclamar buffers de canciones retiradas fuera del hilo RT
         state.song_mailbox.reclaim_retired();
 
         let origin = get_header(&req, "Origin").map(|s| s.to_string());
         let origin_ref = origin.as_deref();
 
-        // Rechazar orígenes no autorizados explícitamente
         if let Some(orig) = origin_ref {
             if !is_allowed_origin(orig) {
                 let resp = json_response(
@@ -289,7 +394,6 @@ pub fn run_control_server(
             }
         }
 
-        // Preflight CORS / PNA
         if *req.method() == Method::Options {
             let resp = add_cors_headers(
                 Response::from_data(Vec::new()).with_status_code(StatusCode(204)),
@@ -301,13 +405,15 @@ pub fn run_control_server(
 
         let path = req.url().split('?').next().unwrap_or("/").to_string();
 
-        // /health: descubrimiento seguro sin exponer canciones ni controles
         if *req.method() == Method::Get && path == "/health" {
             let meta = state.meta.lock().ok().map(|m| m.clone());
             let payload = serde_json::json!({
                 "service": "kantok-native-engine",
                 "version": env!("CARGO_PKG_VERSION"),
                 "ready": state.stream_running.load(Ordering::Relaxed) && !state.device_disconnected.load(Ordering::Relaxed),
+                "backendType": meta.as_ref().map(|m| m.backend_type.as_str()).unwrap_or("unknown"),
+                "asioActive": state.asio_active.load(Ordering::Relaxed),
+                "asioFallbackReason": meta.as_ref().and_then(|m| m.asio_fallback_reason.as_deref()),
                 "driverMode": meta.as_ref().map(|m| m.driver_mode.as_str()).unwrap_or("unknown"),
                 "outputDevice": meta.as_ref().map(|m| m.output_device.as_str()).unwrap_or("unknown"),
                 "sampleRate": state.sample_rate.load(Ordering::Relaxed),
@@ -317,7 +423,6 @@ pub fn run_control_server(
             continue;
         }
 
-        // Todos los endpoints /api/native/* exigen Bearer Token explícito
         let auth_ok = get_header(&req, "Authorization")
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(|tok| tok.trim() == expected_token)
@@ -338,8 +443,77 @@ pub fn run_control_server(
                 let _ = req.respond(json_response(200, &status, origin_ref));
             }
             (Method::Get, "/api/native/devices") => {
-                let inv = discover_all_audio_devices(false);
+                let inv = discover_all_audio_devices(true);
                 let _ = req.respond(json_response(200, &inv, origin_ref));
+            }
+            (Method::Get, "/api/native/diagnostics") => {
+                let diag = run_auto_diagnostics();
+                if let Ok(mut meta) = state.meta.lock() {
+                    meta.recommended_stable_buffer = diag.recommended_stable_buffer_frames;
+                }
+                let _ = req.respond(json_response(200, &diag, origin_ref));
+            }
+            (Method::Post, "/api/native/companion-tap") => {
+                let mut body_str = String::new();
+                let _ = req.as_reader().read_to_string(&mut body_str);
+                match serde_json::from_str::<CompanionTapToggleBody>(&body_str) {
+                    Ok(body) => {
+                        if body.enabled {
+                            state.companion_tap.clear();
+                        }
+                        state
+                            .companion_tap_enabled
+                            .store(body.enabled, Ordering::Release);
+                        let _ = req.respond(json_response(
+                            200,
+                            &serde_json::json!({
+                                "ok": true,
+                                "companionTapEnabled": body.enabled,
+                                "sampleRate": state.sample_rate.load(Ordering::Relaxed),
+                            }),
+                            origin_ref,
+                        ));
+                    }
+                    Err(e) => {
+                        let _ = req.respond(json_response(
+                            400,
+                            &serde_json::json!({ "error": format!("JSON inválido: {e}") }),
+                            origin_ref,
+                        ));
+                    }
+                }
+            }
+            (Method::Get, "/api/native/companion-tap") => {
+                // Habilitar tap automáticamente cuando el puente Companion solicita audio
+                state.companion_tap_enabled.store(true, Ordering::Release);
+                let interleaved = state.companion_tap.drain_interleaved(4096);
+                let frames = interleaved.len() / 2;
+                let mut bytes = Vec::with_capacity(interleaved.len() * 4);
+                for f in interleaved {
+                    bytes.extend_from_slice(&f.to_le_bytes());
+                }
+                let sr = state.sample_rate.load(Ordering::Relaxed);
+                let mut resp = Response::from_data(bytes).with_status_code(StatusCode(200));
+                if let Ok(h) = Header::from_bytes("Content-Type", "application/octet-stream") {
+                    resp = resp.with_header(h);
+                }
+                if let Ok(h) = Header::from_bytes("X-Sample-Rate", sr.to_string()) {
+                    resp = resp.with_header(h);
+                }
+                if let Ok(h) = Header::from_bytes("X-Frames", frames.to_string()) {
+                    resp = resp.with_header(h);
+                }
+                if let Ok(h) = Header::from_bytes(
+                    "X-Asio-Active",
+                    if state.asio_active.load(Ordering::Relaxed) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ) {
+                    resp = resp.with_header(h);
+                }
+                let _ = req.respond(add_cors_headers(resp, origin_ref));
             }
             (Method::Post, "/api/native/load-song") => {
                 let mut body_str = String::new();
@@ -457,6 +631,12 @@ pub fn run_control_server(
                         if let Some(g) = body.guide_vocal_enabled {
                             state.guide_vocal_enabled.store(g, Ordering::Release);
                         }
+                        if let Some(ct) = body.companion_tap_enabled {
+                            if ct {
+                                state.companion_tap.clear();
+                            }
+                            state.companion_tap_enabled.store(ct, Ordering::Release);
+                        }
                         if let Some(pm) = body.panic_mute {
                             state.panic_mute.store(pm, Ordering::Release);
                             if pm {
@@ -480,13 +660,13 @@ pub fn run_control_server(
                 }
             }
             (Method::Post, "/api/native/calibrate") => {
-                state.calibrate_request.store(true, Ordering::Release);
+                let meas = run_safe_loopback_measurement(&state);
                 let _ = req.respond(json_response(
-                    202,
+                    200,
                     &serde_json::json!({
                         "ok": true,
-                        "status": "calibration_chirp_triggered",
-                        "note": "Conecte loopback físico salida->entrada para medición real en hardware."
+                        "asioActive": state.asio_active.load(Ordering::Relaxed),
+                        "measurement": meas,
                     }),
                     origin_ref,
                 ));

@@ -16,6 +16,9 @@ export interface NativeEngineHealth {
   available: boolean;
   ready: boolean;
   version: string | null;
+  backendType: string | null;
+  asioActive: boolean;
+  asioFallbackReason: string | null;
   driverMode: string | null;
   outputDevice: string | null;
   sampleRate: number | null;
@@ -111,6 +114,9 @@ export async function probeNativeEngineHealth(
         service?: string;
         version?: string;
         ready?: boolean;
+        backendType?: string;
+        asioActive?: boolean;
+        asioFallbackReason?: string | null;
         driverMode?: string;
         outputDevice?: string;
         sampleRate?: number;
@@ -121,6 +127,9 @@ export async function probeNativeEngineHealth(
           available: true,
           ready: Boolean(data.ready),
           version: data.version ?? null,
+          backendType: data.backendType ?? null,
+          asioActive: Boolean(data.asioActive),
+          asioFallbackReason: data.asioFallbackReason ?? null,
           driverMode: data.driverMode ?? null,
           outputDevice: data.outputDevice ?? null,
           sampleRate: data.sampleRate ?? null,
@@ -129,12 +138,15 @@ export async function probeNativeEngineHealth(
       }
     }
   } catch {
-    // Motor nativo no activo: caer silenciosamente al motor Web
+    // Motor local no activo: caer silenciosamente al motor Web
   }
   return {
     available: false,
     ready: false,
     version: null,
+    backendType: null,
+    asioActive: false,
+    asioFallbackReason: null,
     driverMode: null,
     outputDevice: null,
     sampleRate: null,
@@ -227,6 +239,7 @@ export async function sendNativeParams(
     micVolume?: number;
     musicVolume?: number;
     guideVocalEnabled?: boolean;
+    companionTapEnabled?: boolean;
     panicMute?: boolean;
     resetFeedbackMute?: boolean;
   },
@@ -246,6 +259,105 @@ export async function sendNativeParams(
     );
     if (!res.ok) return null;
     return (await res.json()) as NativeEngineStatus;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeCompanionTapChunk {
+  sampleRate: number;
+  frames: number;
+  asioActive: boolean;
+  voiceSamples: Float32Array;
+  musicSamples: Float32Array;
+}
+
+export async function setNativeCompanionTapEnabled(
+  enabled: boolean,
+  baseUrl = DEFAULT_NATIVE_ENGINE_URL
+): Promise<boolean> {
+  if (!getStoredEngineToken()) return false;
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/native/companion-tap`,
+      {
+        method: 'POST',
+        mode: 'cors',
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled }),
+      },
+      2000
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchNativeCompanionTapChunk(
+  baseUrl = DEFAULT_NATIVE_ENGINE_URL
+): Promise<NativeCompanionTapChunk | null> {
+  const token = getStoredEngineToken();
+  if (!token) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/native/companion-tap`,
+      {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+      },
+      1200
+    );
+    if (!res.ok) return null;
+    const sr = Number(res.headers.get('X-Sample-Rate') || '48000') || 48000;
+    const asioActive = res.headers.get('X-Asio-Active') === 'true';
+    const buf = await res.arrayBuffer();
+    const interleaved = new Float32Array(buf);
+    const frames = Math.floor(interleaved.length / 2);
+    const voiceSamples = new Float32Array(frames);
+    const musicSamples = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      voiceSamples[i] = interleaved[i * 2];
+      musicSamples[i] = interleaved[i * 2 + 1];
+    }
+    return { sampleRate: sr, frames, asioActive, voiceSamples, musicSamples };
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeLoopbackResult {
+  ok: boolean;
+  asioActive: boolean;
+  measurement: {
+    detected: boolean;
+    sample_rate: number;
+    measured_samples: number | null;
+    measured_ms: number | null;
+    peak_ratio: number;
+    note: string;
+  };
+}
+
+export async function runNativeLoopbackCalibration(
+  baseUrl = DEFAULT_NATIVE_ENGINE_URL
+): Promise<NativeLoopbackResult | null> {
+  if (!getStoredEngineToken()) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/native/calibrate`,
+      {
+        method: 'POST',
+        mode: 'cors',
+        headers: authHeaders(),
+        body: '{}',
+      },
+      4500
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as NativeLoopbackResult;
   } catch {
     return null;
   }

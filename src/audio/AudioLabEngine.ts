@@ -82,6 +82,7 @@ export class AudioLabEngine {
   // Derivación dual independiente para KANTOK Remote Monitor (WebRTC LAN experimental)
   private remoteVoiceDest: MediaStreamAudioDestinationNode | null = null;
   private remoteMusicDest: MediaStreamAudioDestinationNode | null = null;
+  private nextNativeTapTime = 0;
 
   // Nodo AudioWorklet de pitch (rama de análisis) y KANTOK Vocal Engine (Fase II)
   private pitchWorklet: AudioWorkletNode | null = null;
@@ -1345,6 +1346,47 @@ export class AudioLabEngine {
       musicStream: this.remoteMusicDest.stream,
       sampleRate: ctx.sampleRate,
     };
+  }
+
+  /**
+   * Inyecta bloques PCM provenientes del tap lock-free de KANTOK Native Audio Engine
+   * directamente a los destinos MediaStream de Remote Companion (WebRTC), SIN conectarse
+   * jamás a ctx.destination (cero audio duplicado en el PC y 0.00 ms añadidos a ASIO).
+   */
+  public injectNativeCompanionAudio(
+    voiceSamples: Float32Array,
+    musicSamples: Float32Array,
+    sampleRate: number
+  ): void {
+    if (!this.ctx || voiceSamples.length === 0) return;
+    if (!this.remoteVoiceDest || !this.remoteMusicDest) return;
+    const frames = Math.min(voiceSamples.length, musicSamples.length);
+    if (frames <= 0) return;
+
+    const sr = Math.max(8000, Math.min(192000, sampleRate || this.ctx.sampleRate));
+    const voiceBuf = this.ctx.createBuffer(1, frames, sr);
+    voiceBuf.getChannelData(0).set(voiceSamples.subarray(0, frames));
+
+    const musicBuf = this.ctx.createBuffer(1, frames, sr);
+    musicBuf.getChannelData(0).set(musicSamples.subarray(0, frames));
+
+    const now = this.ctx.currentTime;
+    // Mantener cola corta (~25 ms) y evitar deriva acumulada
+    if (this.nextNativeTapTime < now + 0.008 || this.nextNativeTapTime > now + 0.14) {
+      this.nextNativeTapTime = now + 0.02;
+    }
+
+    const vSrc = this.ctx.createBufferSource();
+    vSrc.buffer = voiceBuf;
+    vSrc.connect(this.remoteVoiceDest);
+    vSrc.start(this.nextNativeTapTime);
+
+    const mSrc = this.ctx.createBufferSource();
+    mSrc.buffer = musicBuf;
+    mSrc.connect(this.remoteMusicDest);
+    mSrc.start(this.nextNativeTapTime);
+
+    this.nextNativeTapTime += frames / sr;
   }
 
   public async dispose(): Promise<void> {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  fetchNativeCompanionTapChunk,
   fetchNativeStatus,
   loadSongInNativeEngine,
   probeNativeEngineHealth,
@@ -94,5 +95,31 @@ describe('KANTOK Native Engine Client (127.0.0.1:47893)', () => {
       string
     >;
     expect(firstCallHeaders.Authorization).toBe('Bearer test_native_token_1234567890');
+  });
+
+  it('decodifica correctamente el tap binario estéreo (voz procesada + música) para Remote Companion', async () => {
+    saveStoredEngineToken('test_native_token_1234567890');
+    const interleaved = new Float32Array([0.25, -0.5, 0.75, 0.1, -0.3, 0.4]);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        headers: {
+          get: (k: string) =>
+            k === 'X-Sample-Rate' ? '48000' : k === 'X-Asio-Active' ? 'true' : '3',
+        },
+        arrayBuffer: async () => interleaved.buffer,
+      })
+    );
+
+    const chunk = await fetchNativeCompanionTapChunk();
+    expect(chunk).not.toBeNull();
+    expect(chunk?.sampleRate).toBe(48000);
+    expect(chunk?.asioActive).toBe(true);
+    expect(chunk?.frames).toBe(3);
+    expect(chunk?.voiceSamples[0]).toBeCloseTo(0.25, 5);
+    expect(chunk?.musicSamples[0]).toBeCloseTo(-0.5, 5);
+    expect(chunk?.voiceSamples[1]).toBeCloseTo(0.75, 5);
+    expect(chunk?.musicSamples[2]).toBeCloseTo(0.4, 5);
   });
 });

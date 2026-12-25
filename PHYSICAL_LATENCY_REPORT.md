@@ -1,80 +1,109 @@
-# KANTOK Native Audio Engine 1.0 — Informe de Latencia Física y Comparativa
+# KANTOK Native Audio Engine 1.0 — Informe de Latencia Física, Telemetría y Validación Focusrite ASIO
 
-**Estado de validación:** **EXPERIMENTAL — NO APTO TODAVÍA PARA ACTUACIONES PROFESIONALES EN VIVO** hasta completar la medición física de loopback con **Focusrite USB ASIO** instalado y las pruebas de estabilidad continua de 30 y 60 minutos.
+**Estado de validación del objetivo `< 20 ms`:** **NO ALCANZADO / PENDIENTE DE INSTALACIÓN EFECTIVA DE `Focusrite USB ASIO`**  
+**Dictamen de uso en vivo:** **EXPERIMENTAL — NO APTO TODAVÍA PARA ACTUACIONES PROFESIONALES EN VIVO** hasta confirmar `asioActive = true` sobre `Focusrite USB ASIO`, medir físicamente `< 20 ms` por loopback y completar los soak tests reales de `30` y `60` minutos.
 
-> **Principio científico aplicado:** este informe separa explícitamente las **mediciones reales obtenidas en hardware/DSP** de las **proyecciones analíticas** y de las **pruebas físicas pendientes**.
-
----
-
-## 1. Hallazgo Real de Hardware en Este Equipo
-
-El diagnóstico ejecutado por `kantok-native-engine.exe --benchmark-json ASIO_HARDWARE_BENCHMARK.json` detectó:
-
-1. **Interfaz Focusrite Scarlett Solo USB físicamente conectada** y configurada como dispositivo predeterminado de Windows:
-   - Salida: `Speakers (Scarlett Solo USB)`
-   - Entrada: `Microphone (Scarlett Solo USB)`
-   - Frecuencia activa en Windows: **`44,100 Hz`**
-   - Periodo WASAPI reportado por `IAudioClient::GetDevicePeriod`:
-     - Periodo predeterminado (WASAPI Shared): **`10.00 ms`** (`441` muestras)
-     - Periodo mínimo de hardware (WASAPI Exclusive): **`3.00 ms`** (`132` muestras @ 44.1 kHz / `144` muestras @ 48 kHz)
-2. **Estado del controlador ASIO:** se detectaron `10` drivers ASIO registrados en `HKLM\SOFTWARE\ASIO` (PreSonus AudioBox/Quantum/Revelator/StudioLive y Soundcraft USB), pero **`Focusrite USB ASIO` NO está instalado todavía** en este equipo. Por ello la Scarlett Solo opera actualmente mediante el driver genérico USB Audio 2.0 de Windows.
+> Este documento separa de forma estricta e inequívoca:
+> 1. **Mediciones físicas reales** (señal acústica/eléctrica medida de salida física a entrada física).
+> 2. **Telemetría real del sistema y DSP** (lecturas directas del registro de Windows, `pnputil`, `IAudioClient`, callbacks RT y pruebas unitarias).
+> 3. **Proyecciones analíticas** (cálculos previos que aún NO constituyen medición física).
 
 ---
 
-## 2. Desglose de Latencia por Etapa (Medido vs Proyectado)
+## 1. Telemetría Real de Hardware y Estado del Controlador Focusrite
 
-### A. Motor Web (Chrome + AudioWorklet + Focusrite USB Audio genérico) — *Medido en Fase III-ULL*
-| Etapa | Latencia | Origen del dato |
-|---|---:|---|
-| Captura + mezclador Windows WASAPI Shared | `~20.0 – 30.0 ms` | Estimación/observación Chrome Windows |
-| Render quantum AudioWorklet (`128 smp` @ 48 kHz) | `2.67 ms` | Exacto (especificación Web Audio) |
-| TD-PSOLA Live (`640 smp` @ 48 kHz) | `13.33 ms` | **Medido / determinista** |
-| Vocal Match Live (IIR 0-lookahead) + Master Limiter (`6 ms` Blink) | `6.00 ms` | **Medido** (`KANTOK_LOW_LATENCY_REPORT.md`) |
-| Salida navegador + OS | `~10.0 – 15.0 ms` | `AudioContext.outputLatency` estimado |
-| **Total ida y vuelta estimado (Web Live)** | **`~52 – 67 ms`** | No apto para monitoreo estricto `< 20 ms` |
+Inspección directa en Windows (`Win32_SoundDevice`, `HKLM\SOFTWARE\ASIO`, `HKLM\SOFTWARE\WOW6432Node\ASIO`, `pnputil /enum-drivers`, `Program Files`, `System32\drivers`):
 
-### B. Motor Nativo 1.0 en Configuración Actual (WASAPI `cpal Pro Audio` sobre Scarlett Solo USB genérico) — *Medido hoy*
-| Etapa | Latencia | Origen del dato |
-|---|---:|---|
-| Periodo de hardware WASAPI reportado (`IAudioClient`) | `10.00 ms` (in) + `10.00 ms` (out) | **Medido directamente vía COM `IAudioClient::GetDevicePeriod`** |
-| Procesamiento DSP por callback (`64 smp` / `Pro Audio`) | `0.063 ms` (`62.87 µs` media) | **Medido real** (`ASIO_HARDWARE_BENCHMARK.json`) |
-| TD-PSOLA Live (`640 smp`) | `14.51 ms` @ `44.1 kHz` / `13.33 ms` @ `48 kHz` | **Exacto / determinista** |
-| Vocal Match Nativo + Soft-Limiter `-0.8 dBFS` | `0.00 ms` (IIR cero-lookahead) | **Exacto / determinista** |
-| `FeedbackGuard` paralelo (12 bandas Goertzel) | `0.00 ms` (análisis paralelo) | **Exacto / determinista** |
-| **Suma software actual (sin driver Focusrite ASIO)** | **`~34.6 ms` (WASAPI Shared)** | **NO cumple `< 20 ms` aún**; requiere driver Focusrite ASIO o Exclusive |
-| **Medición física de loopback (cable salida→entrada)** | **`PENDIENTE`** | Requiere cable físico TRS/XLR en Scarlett Solo |
-
-### C. Proyección Analítica con Driver Oficial **Focusrite USB ASIO** (`48 kHz`, buffer `64` muestras) — *PROYECCIÓN NO MEDIDA FÍSICAMENTE*
-| Etapa | Latencia proyectada | Estado |
-|---|---:|---|
-| Round-trip físico ADC + USB + buffer ASIO (`64 smp` @ 48 kHz) + DAC (especificación Scarlett Solo Gen 3/4) | `~4.5 – 5.5 ms` | **Proyección pendiente de medición física** |
-| Procesamiento DSP nativo (`64 smp` medido hoy) | `0.06 ms` | **Medido real** (`4.72% CPU`, `0` xruns) |
-| TD-PSOLA Live (`640 smp` @ 48 kHz) | `13.33 ms` | **Medido determinista** |
-| Vocal Match + Soft-Limiter + FeedbackGuard | `0.00 ms` | **Medido determinista** |
-| **Total proyectado (objetivo experimental `< 20 ms`)** | **`~17.9 – 18.9 ms`** | **Pendiente de confirmación por loopback físico** |
-
-> **Nota técnica clave:** con buffer `32` muestras @ 48 kHz (donde el motor nativo ya midió `31.13 µs` media y `0` xruns), la proyección bajaría a `~16.5 – 17.5 ms`. En ningún caso se declara logrado el objetivo `< 20 ms` hasta medir el pulso chirp de retorno con cable físico en la Focusrite Scarlett Solo.
+| Parámetro inspeccionado | Valor real observado en este equipo |
+|---|---|
+| **Interfaz USB conectada** | **`USB\VID_1235&PID_8211`** (**Focusrite Scarlett Solo 3.ª generación**) |
+| **Controlador activo en Windows** | `Audio USB 2.0` (**Microsoft** — controlador genérico de clase USB Audio 2.0) |
+| **Paquete Focusrite en Driver Store (`pnputil`)** | **Ninguno instalado** (`0` coincidencias para `Focusrite` / `Scarlett` / `VID_1235`) |
+| **Entradas `Focusrite USB ASIO` en `HKLM\SOFTWARE\ASIO` y `WOW6432Node\ASIO`** | **`0` (no registrado todavía)** — solo existen `10` drivers previos de PreSonus y Soundcraft |
+| **Prueba estricta `kantok-native-engine.exe --require-asio`** | **Rechazada explícitamente (`exit code = 2`)** con mensaje: `Focusrite USB ASIO no está registrado en HKLM\SOFTWARE\ASIO (driver oficial Focusrite no instalado en Windows)`. Confirmado: **cero sustitución silenciosa por WASAPI**. |
+| **Dispositivos WASAPI actuales** | `Speakers (Scarlett Solo USB)` y `Microphone (Scarlett Solo USB)` @ **`44,100 Hz`** |
+| **Periodos `IAudioClient::GetDevicePeriod`** | Predeterminado: **`10.00 ms`** · Mínimo hardware: **`3.00 ms`** |
 
 ---
 
-## 3. Rendimiento Medido del Callback DSP Nativo (`48 kHz`, MMCSS `Pro Audio`)
+## 2. Mediciones Físicas Reales (Loopback en Hardware Actual)
 
-Prueba real ejecutada sobre señal vocal continua (`5.0 s` por tamaño de buffer, TD-PSOLA Live + YIN + Vocal Match + FeedbackGuard + Soft-Limiter activos):
+Ejecutado mediante `kantok-native-engine.exe --loopback-test` (pulso chirp logarítmico controlado a `-12 dBFS`, `500 Hz → 4,200 Hz`, monitoreo vocal silenciado durante la captura para seguridad acústica):
 
-| Buffer (muestras) | Presupuesto de bloque | Callbacks ejecutados | Tiempo medio | Percentil 95 | Máximo | CPU media | Xruns (> presupuesto) |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`32`** | `666.67 µs` | `7,500` | **`31.13 µs`** | `104.40 µs` | `193.00 µs` | **`4.67%`** | **`0`** |
-| **`64`** | `1,333.33 µs` | `3,750` | **`62.87 µs`** | `126.60 µs` | `931.30 µs` | **`4.72%`** | **`0`** |
-| **`128`** | `2,666.67 µs` | `1,875` | **`125.23 µs`** | `153.00 µs` | `639.00 µs` | **`4.70%`** | **`0`** |
-| **`256`** | `5,333.33 µs` | `937` | **`248.73 µs`** | `283.00 µs` | `996.70 µs` | **`4.66%`** | **`0`** |
+| Escenario físico medido | Backend real (`asioActive`) | Frecuencia | Latencia física medida (I/O sin TD-PSOLA) | Muestras | Relación pico/ruido (`peak_ratio`) | Latencia vocal total física (+ TD-PSOLA Live `640 smp`) | Cumple `< 20 ms` |
+|---|---|---:|---:|---:|---:|---:|---|
+| **Scarlett Solo USB con driver genérico Microsoft (`Audio USB 2.0`, WASAPI Shared)** | `wasapi_shared` (**`false`**) | `44,100 Hz` | **`68.89 ms`** *(medición física real)* | `3,038` | `41.35` *(correlación nítida)* | **`83.40 ms`** *(68.89 ms I/O medido + 14.51 ms TD-PSOLA determinista)* | **NO** |
+| **Scarlett Solo USB con `Focusrite USB ASIO` (`48 kHz`, `64` / `32` smp)** | `asio` (`true`) | `48,000 Hz` | **PENDIENTE** *(driver Focusrite ASIO no instalado todavía)* | — | — | **PENDIENTE DE MEDICIÓN FÍSICA** | **NO VERIFICADO** |
 
-**Conclusión de cómputo:** el motor DSP nativo en Rust consume menos del **`5%` de un núcleo** y sostiene `0` xruns incluso con buffers de `32` muestras (`0.67 ms`), demostrando que el cuello de botella real ya no es el DSP sino el controlador Windows USB genérico frente al driver oficial `Focusrite USB ASIO`.
+> **Conclusión física clave:** la medición física de **`68.89 ms`** en `WASAPI Shared` confirma experimentalmente por qué es indispensable instalar el driver oficial **Focusrite USB ASIO** para Scarlett Solo 3rd Gen (`VID_1235&PID_8211`) y operar el backend COM `IASIO` v2 real.
 
 ---
 
-## 4. Qué Falta para Validar Físicamente `< 20 ms`
+## 3. Telemetría Real del Motor DSP Nativo y Pruebas de Estabilidad
 
-1. Instalar **Focusrite Control / Focusrite USB ASIO** oficial en Windows y configurar `48 kHz` / `64` muestras.
-2. Conectar un cable físico desde la salida de línea/auriculares de la Scarlett Solo a su entrada de línea (con monitoreo directo en OFF).
-3. Ejecutar `POST /api/native/calibrate` (o el calibrador loopback) y registrar el valor real de `measured_ms` y `peak_ratio >= 6.5`.
-4. Completar las pruebas continuas de estabilidad de `30` y `60` minutos monitoreando `xrunCount` y evaluación auditiva humana cantando en vivo.
+### A. Diagnóstico automático de buffers (`--diagnose` @ `48 kHz`, MMCSS `Pro Audio`)
+Guardado en `benchmarks/auto_diagnostics_latest.json`:
+
+| Buffer (muestras) | Presupuesto de bloque | CPU media medida | CPU pico medida | Xruns (`> presupuesto`) | Selección automática |
+|---:|---:|---:|---:|---:|---|
+| **`32`** | `666.67 µs` | **`3.74%`** | `32.45%` | **`0`** | **Menor buffer DSP estable seleccionado (`32 smp`)** |
+| **`64`** | `1,333.33 µs` | **`3.73%`** | `17.64%` | **`0`** | Estable |
+| **`128`** | `2,666.67 µs` | **`3.86%`** | `10.94%` | **`0`** | Estable |
+| **`256`** | `5,333.33 µs` | **`3.96%`** | `9.82%` | **`0`** | Estable |
+
+### B. Benchmark DSP extendido (`ASIO_HARDWARE_BENCHMARK.json`, `5 s` por buffer @ `48 kHz`)
+- **Precisión de afinación nativa (`TD-PSOLA Live 640 smp = 13.33 ms`):** error residual **`+0.03` a `+0.19 cents`** en las 6 desviaciones controladas (`-100, -50, -25, +25, +50, +100 cents` hacia `A3 = 220 Hz`).
+- **Xruns en `32 / 64 / 128 / 256` muestras:** **`0` xruns** en todos los casos (`4.66–4.72%` CPU media).
+- **Seguridad acústica:** `FeedbackGuard` paralelo (`0.00 ms` latencia) verificado con disparo en `< 300 ms` a `2,800 Hz` y `0` falsos disparos; limitador soft-knee `-0.8 dBFS` (`0.00 ms`) verificado.
+
+### C. Estabilidad en vivo (Soak Tests)
+
+| Prueba de estabilidad | Backend real | Duración real ejecutada | Callbacks | Xruns | CPU / Pico callback | Desconexiones | Estado |
+|---|---|---:|---:|---:|---:|---:|---|
+| **Soak corto verificado (`benchmarks/live_soak_30s.json`)** | `wasapi_shared` (`Scarlett Solo USB`) | `30 s` reales | `3,001` | **`0`** | `6.13–8.57%` · máx `1,921 µs` | `false` | **Completado** |
+| **Soak `30 minutos` sobre `Focusrite USB ASIO`** | `asio` (`Focusrite USB ASIO`) | `0 s` | — | — | — | — | **PENDIENTE** *(requiere driver Focusrite ASIO instalado y `30 min` reales)* |
+| **Soak `60 minutos` sobre `Focusrite USB ASIO`** | `asio` (`Focusrite USB ASIO`) | `0 s` | — | — | — | — | **PENDIENTE** *(requiere driver Focusrite ASIO instalado y `60 min` reales)* |
+
+### D. Sincronización y Tap hacia Remote Companion (Verificado)
+- **Reloj único de muestras (`playhead_frame`):** instrumental (`stems/instrumental.wav`), voz guía opcional, referencia `melody.json` y letras sincronizadas comparten el mismo reloj del callback RT (`14-ciudad-baig-n.rockvox`: `327.34 s`, `121` notas melódicas, `0` xruns).
+- **Puente Native → Remote Companion:** verificado en vivo en `GET /api/native/companion-tap` (`HTTP 200`, `4,096` frames estéreo `L=voz procesada, R=instrumental`, `32,768 bytes`) + prueba unitaria Rust (`companion_tap_receives_processed_voice_and_music_lock_free`) + prueba Vitest (`nativeEngineClient.test.ts`). Añade **`0.00 ms`** a la salida local y **no** conecta a `ctx.destination` del navegador (cero audio duplicado en el PC).
+
+---
+
+## 4. Proyecciones Analíticas (NO Mediciones Físicas)
+
+Una vez instalado el controlador oficial **Focusrite Control / Focusrite USB ASIO** para Scarlett Solo 3.ª generación (`48 kHz`):
+
+| Buffer ASIO (`48 kHz`) | RTL HW Focusrite proyectado *(no medido aún)* | DSP nativo *(medido hoy)* | TD-PSOLA Live *(exacto)* | Vocal Match + Limiter + FeedbackGuard | Total proyectado *(NO verificado físicamente)* |
+|---:|---:|---:|---:|---:|---:|
+| **`32 smp`** | `~3.2 – 4.0 ms` | `0.03 ms` | `13.33 ms` | `0.00 ms` | **`~16.6 – 17.4 ms`** *(proyección)* |
+| **`64 smp`** | `~4.5 – 5.5 ms` | `0.06 ms` | `13.33 ms` | `0.00 ms` | **`~17.9 – 18.9 ms`** *(proyección)* |
+| **`128 smp`** | `~7.2 – 8.5 ms` | `0.13 ms` | `13.33 ms` | `0.00 ms` | **`~20.7 – 22.0 ms`** *(proyección)* |
+| **`256 smp`** | `~12.5 – 14.5 ms` | `0.25 ms` | `13.33 ms` | `0.00 ms` | **`~26.1 – 28.1 ms`** *(proyección)* |
+
+---
+
+## 5. Procedimiento Guiado y Seguro para Cerrar la Validación Física ASIO
+
+1. **Instalar el driver oficial para Scarlett Solo 3.ª generación (`VID_1235&PID_8211`):**
+   - Ejecutar el instalador oficial de **Focusrite Control (Windows)** con permisos de administrador y reiniciar Windows si lo solicita.
+   - Comprobar en **Focusrite Device Settings**: `Sample Rate = 48000 Hz`, `Buffer Size = 64` (y luego probar `32`, `128`, `256`).
+2. **Confirmar backend ASIO real (sin respaldo WASAPI):**
+   ```powershell
+   .\native-engine\dist\kantok-native-engine.exe --require-asio --diagnose
+   ```
+   Debe reportar `"focusrite_asio_registered": true` y abrir `ASIO (Focusrite USB ASIO)` sin error.
+3. **Medición física segura por loopback:**
+   - Bajar el volumen de monitores externos a `0` y desactivar **Direct Monitor** en la Scarlett Solo.
+   - Conectar un cable físico TRS/TS desde una salida de línea trasera (o salida de auriculares a volumen moderado ~`40%`) hacia la entrada **Line (Inst OFF)** de la Scarlett Solo, con ganancia de entrada al `25–35%` (aro verde, nunca rojo).
+   - Ejecutar:
+     ```powershell
+     .\native-engine\dist\kantok-native-engine.exe --require-asio --loopback-test
+     ```
+   - El motor silencia automáticamente el monitoreo vocal durante el pulso `-12 dBFS` y reporta `asioActive: true`, `measured_ms`, `measured_samples` y `peak_ratio`.
+   - Desconectar el cable de loopback al finalizar y verificar `< 20 ms` sumando `measured_ms + 13.33 ms` (o midiendo en modo vocal activo).
+4. **Ejecutar pruebas reales de estabilidad (`30 min` y `60 min`):**
+   ```powershell
+   .\native-engine\dist\kantok-native-engine.exe --require-asio --soak-minutes 30 --soak-out benchmarks\asio_soak_30m.json
+   .\native-engine\dist\kantok-native-engine.exe --require-asio --soak-minutes 60 --soak-out benchmarks\asio_soak_60m.json
+   ```

@@ -1,16 +1,93 @@
 //! Estado compartido lock-free entre el puente HTTP local (127.0.0.1:47893) y el callback RT.
 //!
-//! Cero mutex en el hilo de audio: todos los parámetros y telemetría se intercambian mediante
-//! operaciones atómicas `Relaxed`/`Acquire`/`Release`.
+//! Cero mutex en el hilo de audio: parámetros, telemetría, calibración loopback y el tap
+//! hacia Remote Companion se intercambian mediante operaciones atómicas lock-free.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::dsp::feedback_guard::FeedbackGuard;
-use crate::dsp::loopback::{LoopbackCalibrator, LoopbackMeasurement};
+use crate::dsp::loopback::{LoopbackCalibrator, LoopbackMeasurement, CAPTURE_LEN};
 use crate::dsp::playback::{LockFreeSongMailbox, SongAudioData};
 use crate::dsp::psola::{KantokPsolaEngine, PitchConfig, PitchMode, ScaleId};
 use crate::dsp::vocal_match::{VocalMatchConfig, VocalMatchDsp};
+
+const COMPANION_RING_CAP: usize = 32768; // ~341 ms estéreo intercalado (voz_proc, inst_mono)
+const COMPANION_RING_MASK: usize = COMPANION_RING_CAP - 1;
+
+/// Ring buffer SPSC lock-free preasignado para enviar el audio procesado por el motor Native
+/// (canal L = voz procesada post-PSOLA/VocalMatch/FeedbackGuard, canal R = instrumental + guía)
+/// hacia el puente WebRTC de KANTOK Remote Companion sin sumar 0.00 ms a la salida ASIO/hardware.
+pub struct CompanionTapRing {
+    buf: [UnsafeCell<f32>; COMPANION_RING_CAP],
+    write_idx: AtomicUsize,
+    read_idx: AtomicUsize,
+}
+
+unsafe impl Sync for CompanionTapRing {}
+unsafe impl Send for CompanionTapRing {}
+
+impl CompanionTapRing {
+    pub fn new() -> Self {
+        Self {
+            buf: std::array::from_fn(|_| UnsafeCell::new(0.0)),
+            write_idx: AtomicUsize::new(0),
+            read_idx: AtomicUsize::new(0),
+        }
+    }
+
+    /// Llamado SOLO desde el callback RT (cero asignaciones, cero bloqueos).
+    #[inline]
+    pub fn push_pair_rt(&self, voice_proc: f32, music_mono: f32) {
+        let w = self.write_idx.load(Ordering::Relaxed);
+        let r = self.read_idx.load(Ordering::Acquire);
+        if w.wrapping_sub(r) >= COMPANION_RING_CAP - 2 {
+            self.read_idx.store(r.wrapping_add(2), Ordering::Release);
+        }
+        unsafe {
+            *self.buf[w & COMPANION_RING_MASK].get() = voice_proc;
+            *self.buf[(w.wrapping_add(1)) & COMPANION_RING_MASK].get() = music_mono;
+        }
+        self.write_idx.store(w.wrapping_add(2), Ordering::Release);
+    }
+
+    /// Llamado SOLO desde el hilo HTTP/Companion (fuera de RT): extrae hasta `max_pairs` pares (L=voz, R=música).
+    pub fn drain_interleaved(&self, max_pairs: usize) -> Vec<f32> {
+        let mut r = self.read_idx.load(Ordering::Relaxed);
+        let w = self.write_idx.load(Ordering::Acquire);
+        let avail_floats = w.wrapping_sub(r) & !1usize; // siempre par
+        let take_floats = avail_floats.min(max_pairs * 2);
+        let mut out = Vec::with_capacity(take_floats);
+        for _ in 0..take_floats {
+            let v = unsafe { *self.buf[r & COMPANION_RING_MASK].get() };
+            out.push(v);
+            r = r.wrapping_add(1);
+        }
+        self.read_idx.store(r, Ordering::Release);
+        out
+    }
+
+    pub fn clear(&self) {
+        let w = self.write_idx.load(Ordering::Acquire);
+        self.read_idx.store(w, Ordering::Release);
+    }
+}
+
+/// Snapshot lock-free del buffer de captura loopback (copiado 1 vez al terminar el chirp de 500 ms).
+pub struct LoopbackCaptureBox {
+    pub data: [UnsafeCell<f32>; CAPTURE_LEN],
+}
+unsafe impl Sync for LoopbackCaptureBox {}
+unsafe impl Send for LoopbackCaptureBox {}
+
+impl LoopbackCaptureBox {
+    pub fn new() -> Self {
+        Self {
+            data: std::array::from_fn(|_| UnsafeCell::new(0.0)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativePreset {
@@ -150,32 +227,35 @@ pub fn unpack_f32(v: u32) -> f32 {
 }
 
 pub struct SharedEngineState {
-    // Controles atómicos (escritos por hilo HTTP, leídos por RT sin bloqueos)
+    // Controles atómicos
     pub playing: AtomicBool,
     pub mic_enabled: AtomicBool,
     pub guide_vocal_enabled: AtomicBool,
     pub panic_mute: AtomicBool,
     pub reset_feedback_mute: AtomicBool,
+    pub companion_tap_enabled: AtomicBool,
     pub preset_id: AtomicU32,
-    /// Volumen moderado de arranque por seguridad acústica (0.55 voz, 0.65 música)
     pub mic_volume_bits: AtomicU32,
     pub music_volume_bits: AtomicU32,
     pub guide_volume_bits: AtomicU32,
     pub seek_pending: AtomicBool,
     pub seek_target_frame: AtomicU64,
     pub calibrate_request: AtomicBool,
+    pub loopback_completed: AtomicBool,
 
-    // Configuración activa del driver
+    // Configuración activa del driver (ASIO vs WASAPI — transparencia total)
     pub sample_rate: AtomicU32,
     pub buffer_size: AtomicU32,
+    pub asio_active: AtomicBool,
     pub device_disconnected: AtomicBool,
     pub stream_running: AtomicBool,
 
-    // Telemetría atómica escrita por RT
+    // Telemetría atómica RT
     pub playhead_frame: AtomicU64,
     pub total_frames: AtomicU64,
     pub callback_cpu_pct_x100: AtomicU32,
     pub callback_time_us: AtomicU32,
+    pub max_callback_us: AtomicU32,
     pub xrun_count: AtomicU64,
     pub callbacks_total: AtomicU64,
     pub feedback_detected: AtomicBool,
@@ -188,22 +268,30 @@ pub struct SharedEngineState {
     pub voiced: AtomicBool,
     pub applied_cents_bits: AtomicU32,
 
-    // Buzón lock-free para intercambio de canción sin bloqueos en RT
+    // Canales lock-free
     pub song_mailbox: LockFreeSongMailbox,
+    pub companion_tap: CompanionTapRing,
+    pub loopback_box: LoopbackCaptureBox,
 
-    // Metadatos no-RT (leídos únicamente desde hilo HTTP, NUNCA desde callback de audio)
+    // Metadatos no-RT (NUNCA bloqueados desde el callback de audio)
     pub meta: Mutex<ControlMetadata>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ControlMetadata {
+    pub backend_type: String, // "asio" | "wasapi_shared" | "initializing"
     pub driver_mode: String,
     pub output_device: String,
     pub input_device: String,
+    pub asio_driver_name: Option<String>,
+    pub asio_fallback_reason: Option<String>,
+    pub asio_input_latency_frames: Option<i32>,
+    pub asio_output_latency_frames: Option<i32>,
     pub active_song_id: Option<String>,
     pub active_package_folder: Option<String>,
     pub last_loopback: Option<LoopbackMeasurement>,
     pub reported_driver_latency_ms: f64,
+    pub recommended_stable_buffer: u32,
 }
 
 impl SharedEngineState {
@@ -214,6 +302,7 @@ impl SharedEngineState {
             guide_vocal_enabled: AtomicBool::new(false),
             panic_mute: AtomicBool::new(false),
             reset_feedback_mute: AtomicBool::new(false),
+            companion_tap_enabled: AtomicBool::new(false),
             preset_id: AtomicU32::new(NativePreset::Live as u32),
             mic_volume_bits: AtomicU32::new(pack_f32(0.55)),
             music_volume_bits: AtomicU32::new(pack_f32(0.65)),
@@ -221,14 +310,17 @@ impl SharedEngineState {
             seek_pending: AtomicBool::new(false),
             seek_target_frame: AtomicU64::new(0),
             calibrate_request: AtomicBool::new(false),
+            loopback_completed: AtomicBool::new(false),
             sample_rate: AtomicU32::new(sample_rate),
             buffer_size: AtomicU32::new(buffer_size),
+            asio_active: AtomicBool::new(false),
             device_disconnected: AtomicBool::new(false),
             stream_running: AtomicBool::new(false),
             playhead_frame: AtomicU64::new(0),
             total_frames: AtomicU64::new(0),
             callback_cpu_pct_x100: AtomicU32::new(0),
             callback_time_us: AtomicU32::new(0),
+            max_callback_us: AtomicU32::new(0),
             xrun_count: AtomicU64::new(0),
             callbacks_total: AtomicU64::new(0),
             feedback_detected: AtomicBool::new(false),
@@ -241,21 +333,27 @@ impl SharedEngineState {
             voiced: AtomicBool::new(false),
             applied_cents_bits: AtomicU32::new(pack_f32(0.0)),
             song_mailbox: LockFreeSongMailbox::new(),
+            companion_tap: CompanionTapRing::new(),
+            loopback_box: LoopbackCaptureBox::new(),
             meta: Mutex::new(ControlMetadata {
+                backend_type: "initializing".into(),
                 driver_mode: "initializing".into(),
                 output_device: "none".into(),
                 input_device: "none".into(),
+                asio_driver_name: None,
+                asio_fallback_reason: None,
+                asio_input_latency_frames: None,
+                asio_output_latency_frames: None,
                 active_song_id: None,
                 active_package_folder: None,
                 last_loopback: None,
                 reported_driver_latency_ms: 0.0,
+                recommended_stable_buffer: 64,
             }),
         })
     }
 }
 
-/// Procesador de tiempo real propietario de toda la memoria DSP preasignada.
-/// Vive exclusivamente dentro del hilo de callback de audio: 0 asignaciones, 0 mutex, 0 disco.
 pub struct RealtimeAudioProcessor {
     state: Arc<SharedEngineState>,
     sample_rate: u32,
@@ -270,11 +368,9 @@ pub struct RealtimeAudioProcessor {
     key_semitone: i32,
     is_major: bool,
 
-    // Buffers scratch preasignados para bloques de hasta 2048 muestras
     mic_mono_buf: [f32; 2048],
     psola_out_buf: [f32; 2048],
 
-    // Rampas suaves anti-clic (10 ms)
     smooth_mic_gain: f32,
     smooth_music_gain: f32,
     smooth_guide_gain: f32,
@@ -314,8 +410,11 @@ impl RealtimeAudioProcessor {
         }
     }
 
-    /// Callback de tiempo real puro: recibe `mic_in` mono y llena `out_l` y `out_r` (estéreo).
-    /// Garantías estrictas: CERO heap allocations, CERO mutex, CERO I/O de disco.
+    pub fn analyze_loopback_offline(&self) -> LoopbackMeasurement {
+        self.loopback.analyze(self.sample_rate)
+    }
+
+    /// Callback de tiempo real puro: CERO heap allocations, CERO mutex, CERO I/O de disco.
     pub fn process_rt(&mut self, mic_in: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         let t_start = std::time::Instant::now();
         let frames = out_l.len().min(out_r.len()).min(2048);
@@ -323,7 +422,6 @@ impl RealtimeAudioProcessor {
             return;
         }
 
-        // 1. Verificar cambio lock-free de canción
         if self.state.song_mailbox.take_pending_rt(&mut self.current_song) {
             self.playhead = 0;
             if !self.current_song.is_null() {
@@ -331,8 +429,10 @@ impl RealtimeAudioProcessor {
                 self.key_semitone = song.key_semitone;
                 self.is_major = song.is_major;
                 self.vocal_match.set_targets(song.vocal_match_targets);
-                self.psola
-                    .update_config(self.active_preset.pitch_config(self.key_semitone, self.is_major));
+                self.psola.update_config(
+                    self.active_preset
+                        .pitch_config(self.key_semitone, self.is_major),
+                );
                 self.state
                     .total_frames
                     .store(song.total_frames, Ordering::Relaxed);
@@ -341,7 +441,6 @@ impl RealtimeAudioProcessor {
             }
         }
 
-        // 2. Actualizar preset si cambió (operación atómica sin bloqueos)
         let req_preset = NativePreset::from_u32(self.state.preset_id.load(Ordering::Relaxed));
         if req_preset != self.active_preset {
             self.active_preset = req_preset;
@@ -362,15 +461,26 @@ impl RealtimeAudioProcessor {
 
         if self.state.calibrate_request.swap(false, Ordering::AcqRel) {
             self.loopback.trigger();
+            self.state.loopback_completed.store(false, Ordering::Release);
         }
 
-        // 3. Modo calibración física de loopback (aísla impulso limpio)
+        // Modo calibración física segura de loopback (aísla pulso chirp -12 dBFS sin monitoreo de voz)
         if self.loopback.is_active() {
             for i in 0..frames {
                 let m = mic_in.get(i).copied().unwrap_or(0.0);
                 let chirp_out = self.loopback.step_rt(m);
                 out_l[i] = chirp_out;
                 out_r[i] = chirp_out;
+            }
+            if self.loopback.is_done() {
+                // Copiar captura preasignada hacia caja lock-free para análisis en hilo HTTP
+                let cap = self.loopback.capture_slice();
+                for (i, &v) in cap.iter().enumerate() {
+                    unsafe {
+                        *self.state.loopback_box.data[i].get() = v;
+                    }
+                }
+                self.state.loopback_completed.store(true, Ordering::Release);
             }
             return;
         }
@@ -379,6 +489,7 @@ impl RealtimeAudioProcessor {
         let mic_on = self.state.mic_enabled.load(Ordering::Relaxed) && !panic_muted;
         let playing = self.state.playing.load(Ordering::Relaxed) && !panic_muted;
         let guide_on = self.state.guide_vocal_enabled.load(Ordering::Relaxed) && playing;
+        let tap_companion = self.state.companion_tap_enabled.load(Ordering::Relaxed);
 
         let target_mic_gain = if mic_on {
             unpack_f32(self.state.mic_volume_bits.load(Ordering::Relaxed)).clamp(0.0, 1.35)
@@ -396,7 +507,6 @@ impl RealtimeAudioProcessor {
             0.0
         };
 
-        // 4. Sincronizar melodía de referencia en el mismo reloj de muestras
         if !self.current_song.is_null() && playing {
             let song = unsafe { &*self.current_song };
             if let Some((midi, conf)) = song.find_melody_at(self.playhead) {
@@ -408,7 +518,6 @@ impl RealtimeAudioProcessor {
             self.psola.set_melody_hint(None, 0.0);
         }
 
-        // 5. Bloqueo DC + análisis FeedbackGuard + TD-PSOLA sobre la voz
         let mut feedback_allowed = true;
         for i in 0..frames {
             let raw = if mic_on {
@@ -416,7 +525,6 @@ impl RealtimeAudioProcessor {
             } else {
                 0.0
             };
-            // DC blocker 1er orden (R = 0.995)
             let dc_clean = raw - self.dc_prev_in + 0.995 * self.dc_prev_out;
             self.dc_prev_in = raw;
             self.dc_prev_out = dc_clean;
@@ -436,10 +544,8 @@ impl RealtimeAudioProcessor {
             }
         }
 
-        // 6. Vocal Match + mezcla instrumental sincronizada + limitador maestro de seguridad
-        let ramp = 1.0 / (self.sample_rate as f32 * 0.010); // 10 ms anti-clic
+        let ramp = 1.0 / (self.sample_rate as f32 * 0.010);
         for i in 0..frames {
-            // Rampas suaves de volumen
             let eff_mic_target = if feedback_allowed { target_mic_gain } else { 0.0 };
             self.smooth_mic_gain += (eff_mic_target - self.smooth_mic_gain) * ramp * 8.0;
             self.smooth_music_gain += (target_music_gain - self.smooth_music_gain) * ramp * 8.0;
@@ -474,17 +580,22 @@ impl RealtimeAudioProcessor {
                 }
             }
 
+            if tap_companion && !panic_muted {
+                let inst_mono = 0.5 * (inst_l + inst_r);
+                self.state
+                    .companion_tap
+                    .push_pair_rt(voice_proc.clamp(-0.95, 0.95), inst_mono.clamp(-0.95, 0.95));
+            }
+
             if panic_muted {
                 out_l[i] = 0.0;
                 out_r[i] = 0.0;
             } else {
-                // Limitador final de salida de seguridad (-0.8 dBFS soft-knee + clamp absoluto)
                 out_l[i] = VocalMatchDsp::soft_limit(inst_l + voice_proc).clamp(-0.95, 0.95);
                 out_r[i] = VocalMatchDsp::soft_limit(inst_r + voice_proc).clamp(-0.95, 0.95);
             }
         }
 
-        // 7. Publicar telemetría atómica (cero bloqueos)
         self.state.playhead_frame.store(self.playhead, Ordering::Relaxed);
         let tel = self.psola.telemetry();
         self.state.voiced.store(tel.voiced, Ordering::Relaxed);
@@ -494,9 +605,10 @@ impl RealtimeAudioProcessor {
         self.state
             .algo_latency_ms_bits
             .store(pack_f32(tel.algorithmic_latency_ms), Ordering::Relaxed);
-        self.state
-            .limiter_reduction_db_bits
-            .store(pack_f32(self.vocal_match.limiter_reduction_db()), Ordering::Relaxed);
+        self.state.limiter_reduction_db_bits.store(
+            pack_f32(self.vocal_match.limiter_reduction_db()),
+            Ordering::Relaxed,
+        );
 
         let fg = self.feedback_guard.status;
         self.state
@@ -519,23 +631,16 @@ impl RealtimeAudioProcessor {
         let budget_us = ((frames as f64 / self.sample_rate as f64) * 1_000_000.0).max(1.0);
         let cpu_pct = ((elapsed_us as f64 / budget_us) * 100.0).min(999.0);
         self.state.callback_time_us.store(elapsed_us, Ordering::Relaxed);
+        let prev_max = self.state.max_callback_us.load(Ordering::Relaxed);
+        if elapsed_us > prev_max {
+            self.state.max_callback_us.store(elapsed_us, Ordering::Relaxed);
+        }
         self.state
             .callback_cpu_pct_x100
             .store((cpu_pct * 100.0) as u32, Ordering::Relaxed);
         self.state.callbacks_total.fetch_add(1, Ordering::Relaxed);
         if (elapsed_us as f64) > budget_us {
             self.state.xrun_count.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    pub fn take_completed_loopback(&mut self) -> Option<LoopbackMeasurement> {
-        if self.loopback.is_done() {
-            let res = self.loopback.analyze(self.sample_rate);
-            // Reiniciar calibrador para no re-reportar
-            self.loopback = LoopbackCalibrator::new(self.sample_rate as f32);
-            Some(res)
-        } else {
-            None
         }
     }
 }
@@ -548,5 +653,41 @@ impl Drop for RealtimeAudioProcessor {
             }
             self.current_song = std::ptr::null_mut();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn companion_tap_receives_processed_voice_and_music_lock_free() {
+        let state = SharedEngineState::new(48000, 64);
+        state.mic_enabled.store(true, Ordering::Relaxed);
+        state.companion_tap_enabled.store(true, Ordering::Relaxed);
+        state.mic_volume_bits.store(pack_f32(0.8), Ordering::Relaxed);
+
+        let mut proc = RealtimeAudioProcessor::new(Arc::clone(&state), 48000);
+        let mut mic = [0.0f32; 64];
+        let mut out_l = [0.0f32; 64];
+        let mut out_r = [0.0f32; 64];
+        for block in 0..40 {
+            for i in 0..64 {
+                let t = ((block * 64 + i) as f32) / 48000.0;
+                mic[i] = 0.35 * (2.0 * std::f32::consts::PI * 220.0 * t).sin();
+            }
+            proc.process_rt(&mic, &mut out_l, &mut out_r);
+        }
+        let drained = state.companion_tap.drain_interleaved(4096);
+        assert!(drained.len() >= 128, "Companion tap must deliver audio pairs");
+        let max_voice = drained
+            .iter()
+            .step_by(2)
+            .map(|v| v.abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_voice > 0.05,
+            "Companion tap voice channel must contain real processed signal (max={max_voice})"
+        );
     }
 }

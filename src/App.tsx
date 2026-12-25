@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLabEngine } from './audio/AudioLabEngine';
 import {
+  fetchNativeCompanionTapChunk,
   fetchNativeStatus,
   loadSongInNativeEngine,
   probeNativeEngineHealth,
   sendNativeParams,
   sendNativeTransport,
+  setNativeCompanionTapEnabled,
   type AudioEngineMode,
 } from './audio/nativeEngineClient';
 import { BackingTrackPlayer } from './components/BackingTrackPlayer';
@@ -181,6 +183,8 @@ function KantokStudioApp() {
 
   // KANTOK Native Audio Engine 1.0 (Experimental): Web / Native transparente sin rutas duplicadas
   const [audioEngineMode, setAudioEngineMode] = useState<AudioEngineMode>('web');
+  const audioEngineModeRef = useRef<AudioEngineMode>('web');
+  audioEngineModeRef.current = audioEngineMode;
   const [nativeEngineAvailable, setNativeEngineAvailable] = useState(false);
   const [activePackageFolder, setActivePackageFolder] = useState<string | null>(null);
   const nativeFailCountRef = useRef(0);
@@ -861,6 +865,14 @@ function KantokStudioApp() {
             setCompanionPacketsLost(lost);
           },
           onRemoteCommand: (action, sec) => {
+            if (audioEngineModeRef.current === 'native') {
+              if (action === 'play') void sendNativeTransport('play');
+              else if (action === 'pause') void sendNativeTransport('pause');
+              else if (action === 'restart') void sendNativeTransport('restart');
+              else if (action === 'seek' && typeof sec === 'number')
+                void sendNativeTransport('seek', sec);
+              return;
+            }
             const eng = engineRef.current;
             if (!eng) return;
             if (action === 'play') void eng.playTrack();
@@ -888,6 +900,39 @@ function KantokStudioApp() {
   }, [handleStopCompanionSession]);
 
   // Enviar sincronización de letras y progreso al teléfono cuando esté conectado
+  useEffect(() => {
+    if (!companionSession || audioEngineMode !== 'native') {
+      return;
+    }
+    let stopped = false;
+    let inFlight = false;
+    void setNativeCompanionTapEnabled(true);
+
+    const timer = window.setInterval(() => {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      void fetchNativeCompanionTapChunk()
+        .then((chunk) => {
+          if (!stopped && chunk && chunk.frames > 0) {
+            engineRef.current?.injectNativeCompanionAudio(
+              chunk.voiceSamples,
+              chunk.musicSamples,
+              chunk.sampleRate
+            );
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 35);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      void setNativeCompanionTapEnabled(false);
+    };
+  }, [companionSession, audioEngineMode]);
+
   useEffect(() => {
     if (companionRtcState !== 'connected' || !companionHostRef.current) return;
     const pcDspMs =

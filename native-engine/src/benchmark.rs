@@ -227,6 +227,81 @@ fn run_pitch_accuracy_suite(sr: u32) -> Vec<PitchAccuracyCase> {
     results
 }
 
+#[derive(Debug, Serialize)]
+pub struct AutoDiagnosticsReport {
+    pub focusrite_asio_registered: bool,
+    pub focusrite_wasapi_detected: bool,
+    pub recommended_backend: String,
+    pub recommended_stable_buffer_frames: u32,
+    pub buffer_evaluations: Vec<BufferBenchResult>,
+    pub diagnostic_notes: Vec<String>,
+    pub hardware_inventory: DetectedAudioInventory,
+}
+
+/// Diagnóstico automático de dispositivos + selección del buffer estable de menor latencia
+/// (evalúa 32, 64, 128 y 256 muestras @ 48 kHz bajo MMCSS Pro Audio y elige el menor con 0 xruns y < 75% CPU pico).
+pub fn run_auto_diagnostics() -> AutoDiagnosticsReport {
+    let sr = 48000u32;
+    let inv = discover_all_audio_devices(true);
+    let focusrite_asio_registered = inv.asio_drivers.iter().any(|d| d.is_focusrite);
+    let focusrite_wasapi_detected = inv.wasapi_outputs.iter().any(|d| d.is_focusrite)
+        || inv.wasapi_inputs.iter().any(|d| d.is_focusrite);
+
+    let evals: Vec<BufferBenchResult> = [32usize, 64, 128, 256]
+        .iter()
+        .map(|&b| run_buffer_benchmark(sr, b, 1.0))
+        .collect();
+
+    // Seleccionar el buffer más pequeño que mantenga 0 xruns y pico CPU < 75% (con mínimo 64 si Focusrite ASIO pide >= 64)
+    let min_asio_allowed = inv
+        .asio_drivers
+        .iter()
+        .find(|d| d.is_focusrite)
+        .and_then(|d| d.min_buffer_frames)
+        .unwrap_or(32)
+        .max(32) as usize;
+
+    let recommended_stable = evals
+        .iter()
+        .find(|b| {
+            b.buffer_frames >= min_asio_allowed
+                && b.xruns_over_budget == 0
+                && b.max_cpu_percent < 75.0
+                && b.mean_cpu_percent < 25.0
+        })
+        .map(|b| b.buffer_frames as u32)
+        .unwrap_or(128);
+
+    let mut notes = Vec::new();
+    if focusrite_asio_registered {
+        notes.push("Focusrite USB ASIO detectado en el registro de Windows: listo para backend dúplex ASIO.".into());
+    } else if focusrite_wasapi_detected {
+        notes.push("Scarlett Solo USB detectada en WASAPI, pero Focusrite USB ASIO NO está instalado en HKLM\\SOFTWARE\\ASIO (Windows usa Audio USB 2.0 genérico).".into());
+    } else {
+        notes.push("No se detectó interfaz Focusrite Scarlett conectada.".into());
+    }
+    notes.push(format!(
+        "Menor buffer estable seleccionado automáticamente: {} muestras @ 48 kHz.",
+        recommended_stable
+    ));
+
+    let recommended_backend = if focusrite_asio_registered {
+        "asio".into()
+    } else {
+        "wasapi_shared".into()
+    };
+
+    AutoDiagnosticsReport {
+        focusrite_asio_registered,
+        focusrite_wasapi_detected,
+        recommended_backend,
+        recommended_stable_buffer_frames: recommended_stable,
+        buffer_evaluations: evals,
+        diagnostic_notes: notes,
+        hardware_inventory: inv,
+    }
+}
+
 pub fn run_full_benchmark_report() -> NativeBenchmarkReport {
     let sr = 48000u32;
     let inventory = discover_all_audio_devices(false);
