@@ -28,7 +28,16 @@ import { PitchTunerPanel } from './components/PitchTunerPanel';
 import type { PitchHistoryPoint } from './components/PitchTraceCanvas';
 import { RemoteMonitorModal } from './components/RemoteMonitorModal';
 import { RockvoxKaraokePanel } from './components/RockvoxKaraokePanel';
+import { SharedKaraokeModal } from './components/SharedKaraokeModal';
 import type { PreparationStage } from './components/SongPickerModal';
+import {
+  fetchHostKaraokeState,
+  hostQueueAction,
+  hostRevokeGuest,
+  syncHostNowPlaying,
+  type SharedGuestDevice,
+  type SharedQueueItem,
+} from './companion/sharedSessionClient';
 import {
   computeLatencyBreakdown,
   type CompanionBridgeSession,
@@ -188,6 +197,9 @@ function KantokStudioApp() {
   const [nativeEngineAvailable, setNativeEngineAvailable] = useState(false);
   const [activePackageFolder, setActivePackageFolder] = useState<string | null>(null);
   const nativeFailCountRef = useRef(0);
+  const userManuallyChoseWebRef = useRef(false);
+  const [sharedQueue, setSharedQueue] = useState<SharedQueueItem[]>([]);
+  const [sharedGuests, setSharedGuests] = useState<SharedGuestDevice[]>([]);
 
   // Estado KANTOK Voice (Fase II — Corrección Vocal y Vocal Match)
   const [activePreset, setActivePreset] = useState<KantokPresetId>('rock_studio');
@@ -375,13 +387,29 @@ function KantokStudioApp() {
     [handleSelectKantokPreset, audioEngineMode]
   );
 
-  // Detección automática no intrusiva de KANTOK Native Audio Engine (127.0.0.1:47893)
+  // Detección automática de KANTOK Native Audio Engine (127.0.0.1:47893):
+  // selecciona Native automáticamente cuando esté disponible y usa Web como alternativa segura
   useEffect(() => {
     const controller = new AbortController();
     const check = async () => {
       const h = await probeNativeEngineHealth(controller.signal);
-      if (!controller.signal.aborted) {
-        setNativeEngineAvailable(h.available && h.ready);
+      if (controller.signal.aborted) return;
+      const isReady = Boolean(h.available && h.ready);
+      setNativeEngineAvailable(isReady);
+      if (isReady && audioEngineModeRef.current === 'web' && !userManuallyChoseWebRef.current) {
+        // Silenciar Web si no está reproduciendo y pasar automáticamente a Native
+        if (!track.isPlaying && !micActive) {
+          setAudioEngineMode('native');
+          nativeFailCountRef.current = 0;
+          void sendNativeParams({
+            preset: simplePreset,
+            micEnabled: false,
+            micVolume,
+            musicVolume: trackVolume,
+            guideVocalEnabled,
+            panicMute: false,
+          });
+        }
       }
     };
     void check();
@@ -390,12 +418,13 @@ function KantokStudioApp() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, []);
+  }, [track.isPlaying, micActive, simplePreset, micVolume, trackVolume, guideVocalEnabled]);
 
   // Conmutación segura Web <-> Native evitando rutas de audio duplicadas
   const handleAudioEngineModeChange = useCallback(
     async (nextMode: AudioEngineMode) => {
       if (nextMode === audioEngineMode) return;
+      userManuallyChoseWebRef.current = nextMode === 'web';
       const webEngine = engineRef.current;
 
       if (nextMode === 'native') {
@@ -988,6 +1017,116 @@ function KantokStudioApp() {
     ]
   );
 
+  // Sincronización de modo karaoke compartido (cola colaborativa, invitados y letras en vivo por QR único)
+  useEffect(() => {
+    if (!companionSession) {
+      setSharedQueue([]);
+      setSharedGuests([]);
+      return;
+    }
+    let cancelled = false;
+    const pollShared = async () => {
+      const st = await fetchHostKaraokeState(
+        companionSession.sessionId,
+        companionSession.hostSecret
+      );
+      if (cancelled || !st || !st.sessionActive) return;
+      setSharedQueue(st.queue || []);
+      setSharedGuests(st.guests || []);
+
+      // Si un invitado eligió "Cantar" estando la PC en pausa/espera, cargar automáticamente la canción
+      if (st.pendingPlayRequest && !loadingTrack && !track.isPlaying) {
+        const consumed = await hostQueueAction(
+          companionSession.sessionId,
+          companionSession.hostSecret,
+          'consume_play_request'
+        );
+        const item = consumed?.item;
+        if (item && item.packageFolder && !cancelled) {
+          void handleLoadLocalDevPilot(item.packageFolder, undefined, true);
+        }
+      }
+    };
+    void pollShared();
+    const id = window.setInterval(() => void pollShared(), 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [companionSession, loadingTrack, track.isPlaying, handleLoadLocalDevPilot]);
+
+  // Publicar canción activa y letras sincronizadas para todos los invitados conectados mediante QR
+  useEffect(() => {
+    if (!companionSession) return;
+    void syncHostNowPlaying(companionSession.sessionId, companionSession.hostSecret, {
+      songId: rockvoxPkg?.manifest.songId ?? null,
+      title: rockvoxPkg?.manifest.metadata.title ?? (track.loaded ? track.title : ''),
+      artist: rockvoxPkg?.manifest.metadata.artist ?? '',
+      isPlaying: track.isPlaying,
+      currentTimeSec: track.currentTimeSec,
+      durationSec: track.durationSec,
+      lines: (rockvoxPkg?.lyrics.lines ?? []).map((l) => ({
+        id: l.id,
+        startSec: l.startSec,
+        endSec: l.endSec,
+        text: l.text,
+      })),
+    });
+  }, [
+    companionSession,
+    rockvoxPkg,
+    track.loaded,
+    track.title,
+    track.isPlaying,
+    track.currentTimeSec,
+    track.durationSec,
+  ]);
+
+  const handlePlayNextSharedQueue = useCallback(async () => {
+    if (!companionSession) return;
+    const res = await hostQueueAction(
+      companionSession.sessionId,
+      companionSession.hostSecret,
+      'pop'
+    );
+    if (res?.queue) setSharedQueue(res.queue);
+    if (res?.item?.packageFolder) {
+      await handleLoadLocalDevPilot(res.item.packageFolder, undefined, true);
+    }
+  }, [companionSession, handleLoadLocalDevPilot]);
+
+  const handleRemoveSharedQueueItem = useCallback(
+    async (queueItemId: string) => {
+      if (!companionSession) return;
+      const res = await hostQueueAction(
+        companionSession.sessionId,
+        companionSession.hostSecret,
+        'remove',
+        queueItemId
+      );
+      if (res?.queue) setSharedQueue(res.queue);
+    },
+    [companionSession]
+  );
+
+  const handleRevokeSharedGuest = useCallback(
+    async (guestId?: string, all = false) => {
+      if (!companionSession) return;
+      await hostRevokeGuest(
+        companionSession.sessionId,
+        companionSession.hostSecret,
+        guestId,
+        all
+      );
+      const st = await fetchHostKaraokeState(
+        companionSession.sessionId,
+        companionSession.hostSecret
+      );
+      if (st?.guests) setSharedGuests(st.guests);
+    },
+    [companionSession]
+  );
+
   // Autocarga opcional del paquete piloto local SOLO en servidor de desarrollo (?pilot=1)
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -1023,6 +1162,7 @@ function KantokStudioApp() {
           onOpenLab={() => setViewMode('lab')}
           onOpenRemoteMonitor={() => setRemoteMonitorOpen(true)}
           remoteMonitorActive={Boolean(companionSession)}
+          sharedQueueCount={sharedQueue.length}
           audioEngineMode={audioEngineMode}
           nativeEngineAvailable={nativeEngineAvailable}
           onAudioEngineModeChange={(mode) => void handleAudioEngineModeChange(mode)}
@@ -1105,24 +1245,43 @@ function KantokStudioApp() {
           }
           onDismissError={() => setErrorBanner(null)}
         />
-        <RemoteMonitorModal
+        <SharedKaraokeModal
           open={remoteMonitorOpen}
           bridgeAvailable={bridgeAvailable}
           bridgeLanIp={bridgeLanIp}
           session={companionSession}
-          sessionStatus={companionStatus}
           rtcState={companionRtcState}
-          pendingClient={companionPendingClient}
-          latencyBreakdown={companionLatencyBreakdown}
+          queue={sharedQueue}
+          guests={sharedGuests}
           errorMsg={companionError}
           onClose={() => setRemoteMonitorOpen(false)}
           onCheckBridge={() => void checkBridge()}
           onStartSession={() => void handleStartCompanionSession()}
           onStopSession={() => void handleStopCompanionSession()}
-          onAuthorizeClient={(allow) =>
-            void companionHostRef.current?.authorizeClient(allow)
-          }
+          onPlayNextInQueue={() => void handlePlayNextSharedQueue()}
+          onRemoveQueueItem={(id) => void handleRemoveSharedQueueItem(id)}
+          onRevokeGuest={(gid, all) => void handleRevokeSharedGuest(gid, all)}
         />
+        {false && (
+          <RemoteMonitorModal
+            open={false}
+            bridgeAvailable={bridgeAvailable}
+            bridgeLanIp={bridgeLanIp}
+            session={companionSession}
+            sessionStatus={companionStatus}
+            rtcState={companionRtcState}
+            pendingClient={companionPendingClient}
+            latencyBreakdown={companionLatencyBreakdown}
+            errorMsg={companionError}
+            onClose={() => setRemoteMonitorOpen(false)}
+            onCheckBridge={() => void checkBridge()}
+            onStartSession={() => void handleStartCompanionSession()}
+            onStopSession={() => void handleStopCompanionSession()}
+            onAuthorizeClient={(allow) =>
+              void companionHostRef.current?.authorizeClient(allow)
+            }
+          />
+        )}
       </>
     );
   }

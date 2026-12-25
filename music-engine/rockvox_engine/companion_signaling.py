@@ -1,13 +1,16 @@
 """
-KANTOK Remote Monitor & Live Companion — Servidor de señalización WebRTC LAN.
+KANTOK Unified QR Session Hub — Modo Karaoke Compartido + Remote Monitor & Live Companion.
 
-Módulo experimental e independiente que:
-- Opera exclusivamente en la red local Wi-Fi (rechaza IPs públicas fuera de RFC-1918 / loopback).
-- Separa estrictamente la gestión del anfitrión PC (127.0.0.1 únicamente, con CORS/PNA para https://kantok.app)
-  del acceso móvil (emparejamiento temporal por QR de 5 minutos + autorización explícita en la PC).
-- Sirve únicamente el frontend estático público de dist/ (0 canciones privadas, 0 corpus/, 0 stems)
-  para evitar bloqueos de contenido mixto HTTPS->HTTP en iOS Safari y Android Chrome.
-- No transmite audio a servidores externos: el audio viaja 100% P2P por WebRTC dentro del Wi-Fi local.
+Módulo 100% local en la red Wi-Fi privada (RFC-1918 / loopback):
+- Un ÚNICO QR temporal (`http://<LAN_IP>:47892/?companion=1&sid=<sid>&invite=<inviteToken>`)
+  autoriza automáticamente al dispositivo móvil invitado sin introducir códigos manuales de 6 dígitos
+  y sin crear cuentas ni instalar apps.
+- Recuerda dispositivos invitados autorizados (`.shared_session_devices.json`) y permite al anfitrión
+  revocar cualquier dispositivo o finalizar la sesión con un clic.
+- Comparte únicamente metadatos de la biblioteca local dentro de la sesión activa (título, artista,
+  duración) + cola colaborativa de karaoke + letras sincronizadas en vivo + monitor personal WebRTC P2P.
+- Nunca expone archivos WAV/MP3/stems ni publica canciones privadas en GitHub o kantok.app.
+- Mantiene compatibilidad total con las rutas /signal/* de Remote Monitor experimental.
 """
 
 from __future__ import annotations
@@ -28,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BRIDGE_PORT = 47892
-QR_TTL_SEC = 300
-BRIDGE_VERSION = "0.1.0-experimental"
+QR_TTL_SEC = 900  # 15 minutos para QR temporal de sesión compartida
+BRIDGE_VERSION = "1.0.0-qr-session"
 
 HOST_ALLOWED_ORIGINS = {
     "https://kantok.app",
@@ -78,14 +81,65 @@ def is_loopback_ip(ip_str: str) -> bool:
 
 
 class CompanionSessionStore:
-    """Almacén en memoria thread-safe para sesiones temporales de señalización WebRTC LAN."""
+    """Almacén thread-safe para la sesión única QR de karaoke compartido y señalización WebRTC."""
 
     def __init__(self, project_root: Path, port: int = DEFAULT_BRIDGE_PORT) -> None:
         self.project_root = project_root.resolve()
         self.dist_dir = self.project_root / "dist"
+        self.processed_dir = self.project_root / "corpus" / "procesados"
+        self.guests_path = self.processed_dir / ".shared_session_devices.json"
         self.port = port
         self._lock = threading.Lock()
         self._session: dict[str, Any] | None = None
+        self._guests: dict[str, dict[str, Any]] = self._load_guests()
+
+    def _load_guests(self) -> dict[str, dict[str, Any]]:
+        if not self.guests_path.exists():
+            return {}
+        try:
+            raw = json.loads(self.guests_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except Exception:
+            pass
+        return {}
+
+    def _save_guests(self) -> None:
+        try:
+            self.processed_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.guests_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._guests, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.guests_path)
+        except Exception:
+            pass
+
+    def _scan_session_library(self) -> list[dict[str, Any]]:
+        """Lee metadatos mínimos (título, artista, duración) de paquetes .rockvox locales listos."""
+        songs: list[dict[str, Any]] = []
+        if not self.processed_dir.exists():
+            return songs
+        for pkg_dir in sorted(self.processed_dir.glob("*.rockvox")):
+            m_path = pkg_dir / "manifest.json"
+            if not m_path.is_file():
+                continue
+            try:
+                m = json.loads(m_path.read_text(encoding="utf-8"))
+                song_id = str(m.get("songId") or pkg_dir.name.removesuffix(".rockvox"))
+                meta = m.get("metadata") or {}
+                src = m.get("source") or {}
+                songs.append(
+                    {
+                        "songId": song_id,
+                        "packageFolder": pkg_dir.name,
+                        "title": str(meta.get("title") or pkg_dir.stem),
+                        "artist": str(meta.get("artist") or "Artista local"),
+                        "durationSec": float(src.get("durationSec") or 0.0),
+                    }
+                )
+            except Exception:
+                continue
+        songs.sort(key=lambda s: str(s["title"]).lower())
+        return songs
 
     def create_session(self) -> dict[str, Any]:
         with self._lock:
@@ -93,11 +147,14 @@ class CompanionSessionStore:
             lan_ip = detect_lan_ipv4()
             sid = secrets.token_hex(8)
             pin = f"{secrets.randbelow(1_000_000):06d}"
+            invite_token = secrets.token_urlsafe(18)
             host_secret = secrets.token_urlsafe(24)
-            qr_url = f"http://{lan_ip}:{self.port}/?companion=1&sid={sid}&pin={pin}"
+            # QR único: incorpora autorización criptográfica temporal (sin códigos manuales)
+            qr_url = f"http://{lan_ip}:{self.port}/?companion=1&sid={sid}&invite={invite_token}"
             self._session = {
                 "sessionId": sid,
                 "pin": pin,
+                "inviteToken": invite_token,
                 "hostSecret": host_secret,
                 "lanIp": lan_ip,
                 "port": self.port,
@@ -112,10 +169,14 @@ class CompanionSessionStore:
                 "hostIce": [],
                 "clientIce": [],
                 "generation": 1,
+                "queue": [],
+                "nowPlaying": None,
+                "pendingPlayRequest": None,
             }
             return {
                 "sessionId": sid,
                 "pin": pin,
+                "inviteToken": invite_token,
                 "hostSecret": host_secret,
                 "lanIp": lan_ip,
                 "port": self.port,
@@ -132,6 +193,313 @@ class CompanionSessionStore:
             return None
         return s
 
+    def _find_guest_by_token(self, guest_token: str) -> dict[str, Any] | None:
+        if not guest_token:
+            return None
+        for g in self._guests.values():
+            tok = g.get("guestToken")
+            if isinstance(tok, str) and secrets.compare_digest(tok, guest_token):
+                if g.get("revoked"):
+                    return None
+                return g
+        return None
+
+    # --- Sesión compartida de karaoke mediante QR único ---
+
+    def join_shared_session(
+        self,
+        session_id: str,
+        invite_token: str,
+        guest_token: str,
+        device_label: str,
+        client_ip: str,
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._session
+            if not s or s["status"] == "closed":
+                return HTTPStatus.NOT_FOUND, {
+                    "ok": False,
+                    "error": "No hay una sesión de karaoke activa en este momento.",
+                }
+            if session_id and s["sessionId"] != session_id:
+                return HTTPStatus.NOT_FOUND, {
+                    "ok": False,
+                    "error": "La sesión QR anterior finalizó. Escanea el QR actual en la PC.",
+                }
+
+            now_ms = int(time.time() * 1000)
+            # 1. Recordar dispositivo previamente autorizado (no solicitar autorización en cada visita válida)
+            remembered = self._find_guest_by_token(guest_token)
+            if remembered is not None:
+                remembered["lastSeenEpochMs"] = now_ms
+                remembered["clientIp"] = client_ip
+                self._save_guests()
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "sessionId": s["sessionId"],
+                    "guestId": remembered["guestId"],
+                    "guestToken": remembered["guestToken"],
+                    "deviceLabel": remembered["deviceLabel"],
+                    "remembered": True,
+                    "role": "guest",
+                }
+
+            # 2. Autorización segura embebida en el escaneo del QR temporal
+            if time.time() > s["expiresAt"]:
+                return HTTPStatus.GONE, {
+                    "ok": False,
+                    "error": "El QR temporal expiró. Pide al anfitrión generar uno nuevo.",
+                }
+            valid_invite = bool(
+                invite_token
+                and (
+                    secrets.compare_digest(s["inviteToken"], invite_token.strip())
+                    or secrets.compare_digest(s["pin"], invite_token.strip())
+                )
+            )
+            if not valid_invite:
+                return HTTPStatus.UNAUTHORIZED, {
+                    "ok": False,
+                    "error": "Invitación QR no válida. Escanea el código QR mostrado en la PC.",
+                }
+
+            guest_id = f"guest_{secrets.token_hex(6)}"
+            new_tok = secrets.token_urlsafe(24)
+            rec = {
+                "guestId": guest_id,
+                "guestToken": new_tok,
+                "deviceLabel": (device_label or "Invitado móvil")[:80],
+                "clientIp": client_ip,
+                "createdAtEpochMs": now_ms,
+                "lastSeenEpochMs": now_ms,
+                "revoked": False,
+            }
+            self._guests[guest_id] = rec
+            self._save_guests()
+            return HTTPStatus.OK, {
+                "ok": True,
+                "sessionId": s["sessionId"],
+                "guestId": guest_id,
+                "guestToken": new_tok,
+                "deviceLabel": rec["deviceLabel"],
+                "remembered": False,
+                "role": "guest",
+            }
+
+    def get_karaoke_state(
+        self, session_id: str, guest_token: str, host_secret: str
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._session
+            if not s or s["status"] == "closed":
+                return HTTPStatus.OK, {"ok": True, "sessionActive": False}
+            if session_id and s["sessionId"] != session_id:
+                return HTTPStatus.NOT_FOUND, {"ok": False, "error": "Sesión no activa."}
+
+            is_host = bool(host_secret and secrets.compare_digest(s["hostSecret"], host_secret))
+            guest = None if is_host else self._find_guest_by_token(guest_token)
+            if not is_host and guest is None:
+                return HTTPStatus.UNAUTHORIZED, {
+                    "ok": False,
+                    "error": "Dispositivo no autorizado o revocado por el anfitrión.",
+                }
+
+            if guest is not None:
+                guest["lastSeenEpochMs"] = int(time.time() * 1000)
+
+            library = self._scan_session_library()
+            payload: dict[str, Any] = {
+                "ok": True,
+                "sessionActive": True,
+                "sessionId": s["sessionId"],
+                "library": library,
+                "queue": list(s["queue"]),
+                "nowPlaying": s["nowPlaying"],
+                "monitorStatus": s["status"],
+            }
+            if is_host:
+                payload["pendingPlayRequest"] = s["pendingPlayRequest"]
+                payload["guests"] = [
+                    {
+                        "guestId": g["guestId"],
+                        "deviceLabel": g["deviceLabel"],
+                        "clientIp": g["clientIp"],
+                        "lastSeenEpochMs": g["lastSeenEpochMs"],
+                        "revoked": bool(g.get("revoked")),
+                    }
+                    for g in sorted(
+                        self._guests.values(),
+                        key=lambda x: int(x.get("lastSeenEpochMs") or 0),
+                        reverse=True,
+                    )
+                ]
+            return HTTPStatus.OK, payload
+
+    def add_to_queue(
+        self,
+        session_id: str,
+        guest_token: str,
+        host_secret: str,
+        song_id: str,
+        play_now: bool = False,
+        requested_by: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._session
+            if not s or s["status"] == "closed" or (session_id and s["sessionId"] != session_id):
+                return HTTPStatus.NOT_FOUND, {"ok": False, "error": "Sesión no activa."}
+
+            is_host = bool(host_secret and secrets.compare_digest(s["hostSecret"], host_secret))
+            guest = None if is_host else self._find_guest_by_token(guest_token)
+            if not is_host and guest is None:
+                return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Acceso no autorizado."}
+
+            library = self._scan_session_library()
+            song = next(
+                (item for item in library if item["songId"] == song_id or item["packageFolder"] == song_id),
+                None,
+            )
+            if not song:
+                return HTTPStatus.NOT_FOUND, {
+                    "ok": False,
+                    "error": "Canción no disponible en la biblioteca de esta sesión.",
+                }
+
+            requester = (
+                (requested_by or ("Anfitrión" if is_host else guest["deviceLabel"]))[:60]
+            )
+            item = {
+                "queueItemId": f"q_{secrets.token_hex(5)}",
+                "songId": song["songId"],
+                "packageFolder": song["packageFolder"],
+                "title": song["title"],
+                "artist": song["artist"],
+                "durationSec": song["durationSec"],
+                "requestedBy": requester,
+                "addedAtEpochMs": int(time.time() * 1000),
+            }
+            s["queue"].append(item)
+
+            # Si el invitado elige "Cantar ahora" y no hay nada reproduciéndose, notificar al anfitrión
+            now_playing = s.get("nowPlaying") or {}
+            if play_now and not now_playing.get("isPlaying"):
+                s["pendingPlayRequest"] = item
+
+            return HTTPStatus.OK, {"ok": True, "item": item, "queue": list(s["queue"])}
+
+    def host_sync_now_playing(
+        self, session_id: str, host_secret: str, payload: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._require_host(session_id, host_secret)
+            if not s:
+                return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Credenciales de host inválidas."}
+            s["nowPlaying"] = {
+                "songId": payload.get("songId"),
+                "title": str(payload.get("title") or ""),
+                "artist": str(payload.get("artist") or ""),
+                "isPlaying": bool(payload.get("isPlaying")),
+                "currentTimeSec": float(payload.get("currentTimeSec") or 0.0),
+                "durationSec": float(payload.get("durationSec") or 0.0),
+                "lines": payload.get("lines") if isinstance(payload.get("lines"), list) else [],
+                "updatedAtEpochMs": int(time.time() * 1000),
+            }
+            return HTTPStatus.OK, {"ok": True}
+
+    def host_queue_action(
+        self, session_id: str, host_secret: str, action: str, queue_item_id: str = ""
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._require_host(session_id, host_secret)
+            if not s:
+                return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Credenciales de host inválidas."}
+            popped = None
+            if action == "pop":
+                if s["queue"]:
+                    popped = s["queue"].pop(0)
+                s["pendingPlayRequest"] = None
+            elif action == "remove" and queue_item_id:
+                s["queue"] = [q for q in s["queue"] if q["queueItemId"] != queue_item_id]
+                if s.get("pendingPlayRequest") and s["pendingPlayRequest"]["queueItemId"] == queue_item_id:
+                    s["pendingPlayRequest"] = None
+            elif action == "clear":
+                s["queue"] = []
+                s["pendingPlayRequest"] = None
+            elif action == "consume_play_request":
+                req = s.get("pendingPlayRequest")
+                if req:
+                    s["queue"] = [q for q in s["queue"] if q["queueItemId"] != req["queueItemId"]]
+                popped = req
+                s["pendingPlayRequest"] = None
+            return HTTPStatus.OK, {"ok": True, "item": popped, "queue": list(s["queue"])}
+
+    def host_revoke_guest(
+        self, session_id: str, host_secret: str, guest_id: str | None, revoke_all: bool
+    ) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            s = self._require_host(session_id, host_secret)
+            if not s:
+                return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Credenciales de host inválidas."}
+            revoked_tokens: set[str] = set()
+            count = 0
+            if revoke_all:
+                for g in self._guests.values():
+                    if not g.get("revoked"):
+                        g["revoked"] = True
+                        count += 1
+                    if isinstance(g.get("guestToken"), str):
+                        revoked_tokens.add(g["guestToken"])
+            elif guest_id and guest_id in self._guests:
+                g = self._guests[guest_id]
+                if not g.get("revoked"):
+                    g["revoked"] = True
+                    count = 1
+                if isinstance(g.get("guestToken"), str):
+                    revoked_tokens.add(g["guestToken"])
+
+            if s.get("clientToken") in revoked_tokens:
+                s["clientToken"] = None
+                s["status"] = "waiting_for_phone"
+                s["offer"] = None
+                s["answer"] = None
+                s["hostIce"] = []
+                s["clientIce"] = []
+            self._save_guests()
+            return HTTPStatus.OK, {"ok": True, "revokedCount": count}
+
+    def activate_guest_monitor(self, session_id: str, guest_token: str) -> tuple[int, dict[str, Any]]:
+        """Permite a un invitado ya autorizado por QR activar el monitor personal WebRTC en 1 toque."""
+        with self._lock:
+            s = self._session
+            if not s or s["status"] == "closed" or s["sessionId"] != session_id:
+                return HTTPStatus.NOT_FOUND, {"ok": False, "error": "Sesión no activa."}
+            guest = self._find_guest_by_token(guest_token)
+            if guest is None:
+                return HTTPStatus.UNAUTHORIZED, {
+                    "ok": False,
+                    "error": "Dispositivo no autorizado o revocado.",
+                }
+            s["clientToken"] = guest["guestToken"]
+            s["pendingClient"] = {
+                "deviceLabel": guest["deviceLabel"],
+                "clientIp": guest["clientIp"],
+                "requestedAtEpochMs": int(time.time() * 1000),
+            }
+            s["status"] = "authorized"
+            s["generation"] = int(s["generation"]) + 1
+            s["offer"] = None
+            s["answer"] = None
+            s["hostIce"] = []
+            s["clientIce"] = []
+            return HTTPStatus.OK, {
+                "ok": True,
+                "status": "authorized",
+                "clientToken": guest["guestToken"],
+                "generation": s["generation"],
+            }
+
+    # --- Rutas heredadas /signal/* de Remote Monitor WebRTC (100% preservadas) ---
+
     def join_from_phone(
         self, session_id: str, pin: str, device_label: str, client_ip: str
     ) -> tuple[int, dict[str, Any]]:
@@ -141,7 +509,10 @@ class CompanionSessionStore:
                 return HTTPStatus.NOT_FOUND, {"ok": False, "error": "Sesión no encontrada o cerrada."}
             if time.time() > s["expiresAt"] and s["status"] == "waiting_for_phone":
                 return HTTPStatus.GONE, {"ok": False, "error": "El código QR expiró. Genera uno nuevo en la PC."}
-            if not secrets.compare_digest(s["pin"], pin.strip()):
+            valid = secrets.compare_digest(s["pin"], pin.strip()) or secrets.compare_digest(
+                s["inviteToken"], pin.strip()
+            )
+            if not valid:
                 return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "PIN temporal incorrecto."}
             if s["status"] not in ("waiting_for_phone", "pending_approval"):
                 return HTTPStatus.CONFLICT, {"ok": False, "error": "Ya existe un teléfono conectado a esta sesión."}
@@ -309,7 +680,7 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                     self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                     self.send_header(
                         "Access-Control-Allow-Headers",
-                        "Content-Type, X-Host-Secret, X-Client-Token",
+                        "Content-Type, X-Host-Secret, X-Client-Token, X-Guest-Token",
                     )
                     self.send_header("Access-Control-Allow-Private-Network", "true")
                     self.send_header("Access-Control-Max-Age", "600")
@@ -327,7 +698,7 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
 
         def _read_json_body(self) -> dict[str, Any] | None:
             length = int(self.headers.get("Content-Length") or "0")
-            raw = self.rfile.read(min(max(0, length), 256 * 1024))
+            raw = self.rfile.read(min(max(0, length), 512 * 1024))
             if not raw:
                 return {}
             try:
@@ -363,6 +734,16 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                 )
                 return
 
+            if req_path == "/api/karaoke/state":
+                sid = (qs.get("sessionId") or [""])[0]
+                guest_tok = self.headers.get("X-Guest-Token") or ""
+                host_sec = self.headers.get("X-Host-Secret") or ""
+                if host_sec and not is_loopback_ip(self._client_ip()):
+                    host_sec = ""
+                st, data = store.get_karaoke_state(sid, guest_tok, host_sec)
+                self._send_json(st, data)
+                return
+
             if req_path == "/signal/host/state":
                 if not is_loopback_ip(self._client_ip()):
                     self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Solo loopback 127.0.0.1."})
@@ -380,7 +761,6 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                 self._send_json(st, data)
                 return
 
-            # Servir el frontend estático público desde dist/ (0 canciones privadas, 0 corpus/)
             self._serve_public_dist(req_path)
 
         def do_POST(self) -> None:
@@ -393,7 +773,71 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "JSON inválido."})
                 return
 
-            # Rutas exclusivas del anfitrión PC (127.0.0.1 únicamente)
+            # --- Endpoints de sesión compartida de karaoke ---
+            if req_path == "/api/karaoke/join":
+                st, data = store.join_shared_session(
+                    session_id=str(body.get("sessionId") or ""),
+                    invite_token=str(body.get("inviteToken") or ""),
+                    guest_token=str(body.get("guestToken") or self.headers.get("X-Guest-Token") or ""),
+                    device_label=str(body.get("deviceLabel") or "Invitado móvil"),
+                    client_ip=self._client_ip(),
+                )
+                self._send_json(st, data)
+                return
+
+            if req_path == "/api/karaoke/queue/add":
+                host_sec = self.headers.get("X-Host-Secret") or ""
+                if host_sec and not is_loopback_ip(self._client_ip()):
+                    host_sec = ""
+                st, data = store.add_to_queue(
+                    session_id=str(body.get("sessionId") or ""),
+                    guest_token=self.headers.get("X-Guest-Token") or "",
+                    host_secret=host_sec,
+                    song_id=str(body.get("songId") or body.get("packageFolder") or ""),
+                    play_now=bool(body.get("playNow", False)),
+                    requested_by=body.get("requestedBy"),
+                )
+                self._send_json(st, data)
+                return
+
+            if req_path == "/api/karaoke/monitor/activate":
+                st, data = store.activate_guest_monitor(
+                    session_id=str(body.get("sessionId") or ""),
+                    guest_token=self.headers.get("X-Guest-Token") or "",
+                )
+                self._send_json(st, data)
+                return
+
+            if req_path.startswith("/api/karaoke/host/"):
+                if not is_loopback_ip(self._client_ip()):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Solo host PC (127.0.0.1)."})
+                    return
+                sid = str(body.get("sessionId") or "")
+                secret = self.headers.get("X-Host-Secret") or ""
+                if req_path == "/api/karaoke/host/sync":
+                    st, data = store.host_sync_now_playing(sid, secret, body)
+                    self._send_json(st, data)
+                    return
+                if req_path == "/api/karaoke/host/queue/action":
+                    st, data = store.host_queue_action(
+                        sid,
+                        secret,
+                        str(body.get("action") or ""),
+                        str(body.get("queueItemId") or ""),
+                    )
+                    self._send_json(st, data)
+                    return
+                if req_path == "/api/karaoke/host/revoke":
+                    st, data = store.host_revoke_guest(
+                        sid,
+                        secret,
+                        body.get("guestId"),
+                        bool(body.get("all", False)),
+                    )
+                    self._send_json(st, data)
+                    return
+
+            # --- Rutas exclusivas del anfitrión PC (/signal/session/* y /signal/host/*) ---
             if req_path.startswith("/signal/session/") or req_path.startswith("/signal/host/"):
                 if not is_loopback_ip(self._client_ip()):
                     self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Solo host PC (127.0.0.1)."})
@@ -426,7 +870,7 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                     self._send_json(st, data)
                     return
 
-            # Rutas del cliente móvil en la red Wi-Fi LAN
+            # --- Rutas del cliente móvil WebRTC (/signal/*) ---
             if req_path == "/signal/join":
                 st, data = store.join_from_phone(
                     session_id=str(body.get("sessionId") or ""),
@@ -471,7 +915,6 @@ def make_companion_handler(store: CompanionSessionStore) -> type[BaseHTTPRequest
                 return
             target = (store.dist_dir / rel_norm).resolve()
             if not str(target).startswith(str(store.dist_dir)) or not target.is_file():
-                # Fallback SPA a index.html para rutas de navegador
                 target = (store.dist_dir / "index.html").resolve()
                 if not target.is_file():
                     self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "No encontrado."})
@@ -502,9 +945,8 @@ def create_companion_bridge_server(
     port: int = DEFAULT_BRIDGE_PORT,
 ) -> tuple[ThreadingHTTPServer, CompanionSessionStore]:
     """
-    Crea el puente LAN de señalización WebRTC.
-    Aunque escuche en interfaces locales para aceptar conexiones Wi-Fi del teléfono,
-    el handler rechaza estrictamente cualquier IP externa fuera de RFC-1918 / loopback.
+    Crea el puente LAN unificado de karaoke compartido y señalización WebRTC.
+    Rechaza estrictamente cualquier IP externa fuera de RFC-1918 / loopback.
     """
     store = CompanionSessionStore(project_root=project_root, port=port)
     server = ThreadingHTTPServer((bind_host, port), make_companion_handler(store))

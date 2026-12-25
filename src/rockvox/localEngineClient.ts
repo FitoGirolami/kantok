@@ -11,7 +11,17 @@ import type { LocalLibraryResponse } from '../types/rockvox';
 
 export const DEFAULT_LOCAL_ENGINE_URL = 'http://127.0.0.1:47891';
 const STORAGE_TOKEN_KEY = 'kantok_local_engine_token_v1';
+const STORAGE_DEVICE_ID_KEY = 'kantok_local_device_id_v1';
 const STORAGE_URL_KEY = 'kantok_local_engine_url_v1';
+
+export interface AuthorizedLocalDevice {
+  deviceId: string;
+  label: string;
+  role: string;
+  createdAt: string;
+  lastSeenAt: string;
+  revoked: boolean;
+}
 
 export type LocalEngineConnectionState =
   | 'disconnected'
@@ -63,21 +73,68 @@ export function clearStoredEngineToken(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STORAGE_TOKEN_KEY);
+    window.localStorage.removeItem(STORAGE_DEVICE_ID_KEY);
   } catch {
     // ignorar
   }
 }
 
+export function getStoredDeviceId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(STORAGE_DEVICE_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredDeviceId(deviceId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_DEVICE_ID_KEY, deviceId.trim());
+  } catch {
+    // ignorar
+  }
+}
+
+function buildEngineAuthHeaders(token: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  const devId = getStoredDeviceId();
+  if (devId) {
+    headers['X-Kantok-Device-Id'] = devId;
+  }
+  return headers;
+}
+
+function detectLocalBrowserLabel(): string {
+  if (typeof navigator === 'undefined') return 'Computadora local';
+  const ua = navigator.userAgent || '';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+      ? 'Chrome'
+      : /Firefox\//i.test(ua)
+        ? 'Firefox'
+        : /Safari\//i.test(ua)
+          ? 'Safari'
+          : 'Navegador';
+  const os = /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'macOS' : 'PC';
+  return `${os} · ${browser}`;
+}
+
 /**
- * Extrae y consume #local_token=<token> del fragmento URL (nunca enviado al servidor remoto),
- * lo guarda en localStorage y limpia inmediatamente el fragmento de la barra de direcciones.
+ * Extrae y consume #local_token=<token> o #qr_pair=<qrToken> del fragmento URL
+ * (nunca enviado al servidor remoto), guarda el token y limpia la barra de direcciones.
  */
 export function consumeUrlFragmentToken(): string | null {
   if (typeof window === 'undefined') return null;
   const rawHash = window.location.hash || '';
-  if (!rawHash.includes('local_token=')) return null;
+  if (!rawHash.includes('local_token=') && !rawHash.includes('qr_pair=')) return null;
   const params = new URLSearchParams(rawHash.replace(/^#/, ''));
   const token = params.get('local_token')?.trim() || null;
+  const qrPair = params.get('qr_pair')?.trim() || null;
   if (token && token.length >= 16) {
     saveStoredEngineToken(token);
     params.delete('local_token');
@@ -90,7 +147,126 @@ export function consumeUrlFragmentToken(): string | null {
     }
     return token;
   }
+  if (qrPair && qrPair.length >= 12) {
+    // Canjear en segundo plano el token QR temporal
+    params.delete('qr_pair');
+    const remaining = params.toString();
+    const cleanUrl = `${window.location.pathname}${window.location.search}${remaining ? `#${remaining}` : ''}`;
+    try {
+      window.history.replaceState(null, '', cleanUrl);
+    } catch {
+      // ignorar
+    }
+    void redeemLocalQrToken(qrPair);
+  }
   return null;
+}
+
+export async function redeemLocalQrToken(qrToken: string): Promise<boolean> {
+  const engineUrl = getLocalEngineUrl();
+  try {
+    const res = await fetchWithTimeout(
+      `${engineUrl}/api/pair/qr`,
+      {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrToken: qrToken.trim(), deviceLabel: detectLocalBrowserLabel() }),
+      },
+      3000
+    );
+    const data = (await res.json()) as { ok?: boolean; token?: string; deviceId?: string };
+    if (res.ok && data.ok && data.token) {
+      saveStoredEngineToken(data.token);
+      if (data.deviceId) saveStoredDeviceId(data.deviceId);
+      return true;
+    }
+  } catch {
+    // ignorar
+  }
+  return false;
+}
+
+export async function autoPairLocalDevice(signal?: AbortSignal): Promise<string | null> {
+  const engineUrl = getLocalEngineUrl();
+  try {
+    const res = await fetchWithTimeout(
+      `${engineUrl}/api/pair/local-auto`,
+      {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceLabel: detectLocalBrowserLabel() }),
+        signal,
+      },
+      2500
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; token?: string; deviceId?: string };
+    if (data.ok && data.token) {
+      saveStoredEngineToken(data.token);
+      if (data.deviceId) saveStoredDeviceId(data.deviceId);
+      return data.token;
+    }
+  } catch {
+    // ignorar
+  }
+  return null;
+}
+
+export async function fetchAuthorizedLocalDevices(): Promise<AuthorizedLocalDevice[]> {
+  const engineUrl = getLocalEngineUrl();
+  const token = getStoredEngineToken();
+  if (!token) return [];
+  try {
+    const res = await fetchWithTimeout(
+      `${engineUrl}/api/devices`,
+      {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: buildEngineAuthHeaders(token),
+      },
+      2500
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { devices?: AuthorizedLocalDevice[] };
+    return Array.isArray(data.devices) ? data.devices : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function revokeAuthorizedLocalDevice(
+  deviceId?: string,
+  all = false
+): Promise<AuthorizedLocalDevice[] | null> {
+  const engineUrl = getLocalEngineUrl();
+  const token = getStoredEngineToken();
+  if (!token) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `${engineUrl}/api/devices/revoke`,
+      {
+        method: 'POST',
+        mode: 'cors',
+        headers: {
+          ...buildEngineAuthHeaders(token),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ deviceId, all }),
+      },
+      2500
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { devices?: AuthorizedLocalDevice[] };
+    if (all || (deviceId && deviceId === getStoredDeviceId())) {
+      clearStoredEngineToken();
+    }
+    return Array.isArray(data.devices) ? data.devices : [];
+  } catch {
+    return null;
+  }
 }
 
 async function fetchWithTimeout(
@@ -151,7 +327,11 @@ export async function probeAndFetchHybridLibrary(
       };
 
       if (health.service === 'kantok-local-engine') {
-        const token = getStoredEngineToken();
+        let token = getStoredEngineToken();
+        // Vinculación local inmediata en esta PC (elimina códigos manuales de 6 dígitos)
+        if (!token && (health as { localAutoPairSupported?: boolean }).localAutoPairSupported) {
+          token = await autoPairLocalDevice(signal);
+        }
         if (token) {
           const libRes = await fetchWithTimeout(
             `${engineUrl}/api/library`,
@@ -159,9 +339,7 @@ export async function probeAndFetchHybridLibrary(
               method: 'GET',
               mode: 'cors',
               cache: 'no-store',
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
+              headers: buildEngineAuthHeaders(token),
               signal,
             },
             3500

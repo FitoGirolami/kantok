@@ -25,6 +25,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -99,6 +100,7 @@ class KantokLocalEngineContext:
         self.library_index_path = self.processed_dir / "library_index.json"
         self.report_path = self.project_root / "KANTOK_LIBRARY_REPORT.json"
         self.token_path = self.processed_dir / ".engine_token"
+        self.devices_path = self.processed_dir / ".authorized_devices.json"
 
         self.originals_dir.mkdir(parents=True, exist_ok=True)
         self.processed_dir.mkdir(parents=True, exist_ok=True)
@@ -110,6 +112,112 @@ class KantokLocalEngineContext:
 
         self._worker_lock = threading.Lock()
         self._worker_proc: subprocess.Popen[str] | None = None
+        self._auth_lock = threading.Lock()
+        self._devices: dict[str, dict[str, Any]] = self._load_devices()
+        self._qr_invites: dict[str, float] = {}  # qr_token -> expires_epoch_s
+
+    def _load_devices(self) -> dict[str, dict[str, Any]]:
+        if not self.devices_path.exists():
+            return {}
+        try:
+            raw = json.loads(self.devices_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except Exception:
+            pass
+        return {}
+
+    def _save_devices(self) -> None:
+        try:
+            tmp = self.devices_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._devices, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.devices_path)
+        except Exception:
+            pass
+
+    def register_device(self, label: str, role: str = "host") -> dict[str, Any]:
+        with self._auth_lock:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            device_id = f"dev_{secrets.token_hex(8)}"
+            rec = {
+                "deviceId": device_id,
+                "label": (label or "Navegador local")[:80],
+                "role": role,
+                "createdAt": now_iso,
+                "lastSeenAt": now_iso,
+                "revoked": False,
+            }
+            self._devices[device_id] = rec
+            self._save_devices()
+            return dict(rec)
+
+    def is_device_revoked(self, device_id: str | None) -> bool:
+        if not device_id:
+            return False
+        with self._auth_lock:
+            rec = self._devices.get(device_id)
+            return bool(rec and rec.get("revoked"))
+
+    def touch_device(self, device_id: str | None) -> None:
+        if not device_id:
+            return
+        with self._auth_lock:
+            rec = self._devices.get(device_id)
+            if rec and not rec.get("revoked"):
+                rec["lastSeenAt"] = datetime.now(timezone.utc).isoformat()
+
+    def list_devices(self) -> list[dict[str, Any]]:
+        with self._auth_lock:
+            items = list(self._devices.values())
+            items.sort(key=lambda d: str(d.get("lastSeenAt") or ""), reverse=True)
+            return items
+
+    def revoke_devices(self, device_id: str | None = None, revoke_all: bool = False) -> int:
+        with self._auth_lock:
+            count = 0
+            if revoke_all:
+                for rec in self._devices.values():
+                    if not rec.get("revoked"):
+                        rec["revoked"] = True
+                        count += 1
+                self._qr_invites.clear()
+            elif device_id and device_id in self._devices:
+                if not self._devices[device_id].get("revoked"):
+                    self._devices[device_id]["revoked"] = True
+                    count = 1
+            self._save_devices()
+            return count
+
+    def create_qr_invite(self, ttl_sec: int = 600) -> dict[str, Any]:
+        with self._auth_lock:
+            now = time.time()
+            # Limpiar expirados
+            self._qr_invites = {k: exp for k, exp in self._qr_invites.items() if exp > now}
+            qr_token = secrets.token_urlsafe(18)
+            exp = now + max(60, min(ttl_sec, 1800))
+            self._qr_invites[qr_token] = exp
+            return {
+                "qrToken": qr_token,
+                "qrUrl": f"https://kantok.app/#qr_pair={qr_token}",
+                "expiresAtEpochMs": int(exp * 1000),
+                "ttlSec": int(exp - now),
+            }
+
+    def redeem_qr_invite(self, qr_token: str, label: str) -> dict[str, Any] | None:
+        with self._auth_lock:
+            now = time.time()
+            exp = self._qr_invites.get(qr_token)
+            if exp is None or exp < now:
+                self._qr_invites.pop(qr_token, None)
+                return None
+        dev = self.register_device(label or "Navegador vinculado por QR", role="host")
+        return {
+            "ok": True,
+            "token": self.token,
+            "deviceId": dev["deviceId"],
+            "device": dev,
+            "version": ENGINE_VERSION,
+        }
 
     def is_worker_running(self) -> bool:
         with self._worker_lock:
@@ -347,7 +455,7 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header(
                     "Access-Control-Allow-Headers",
-                    "Content-Type, Authorization, X-Kantok-Token, X-Filename",
+                    "Content-Type, Authorization, X-Kantok-Token, X-Kantok-Device-Id, X-Filename",
                 )
                 self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.send_header("Access-Control-Max-Age", "600")
@@ -386,6 +494,16 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
             if not self._check_origin_allowed_if_present():
                 return False
             provided = self._extract_token()
+            device_id = (self.headers.get("X-Kantok-Device-Id") or "").strip() or None
+            if device_id and ctx.is_device_revoked(device_id):
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {
+                        "ok": False,
+                        "error": "Este dispositivo fue revocado. Vuelve a vincularlo.",
+                    },
+                )
+                return False
             if not provided or not secrets.compare_digest(provided, ctx.token):
                 self._send_json(
                     HTTPStatus.UNAUTHORIZED,
@@ -395,6 +513,8 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
                     },
                 )
                 return False
+            if device_id:
+                ctx.touch_device(device_id)
             return True
 
         def do_OPTIONS(self) -> None:
@@ -409,9 +529,44 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def _send_html(self, status: int, html: str) -> None:
+            body = html.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             req_path = urllib.parse.unquote(parsed.path)
+
+            # 0. Interfaz gráfica local accesible (http://127.0.0.1:47891/) para abrir KANTOK sin códigos manuales
+            if req_path in ("/", "/qr"):
+                lib = ctx.build_unified_library()
+                ready_n = lib["queue"]["completed"]
+                total_n = lib["queue"]["totalDetected"]
+                open_url = f"https://kantok.app/#local_token={ctx.token}"
+                active_devs = sum(1 for d in ctx.list_devices() if not d.get("revoked"))
+                html = f"""<!doctype html>
+<html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>KANTOK Local Engine</title>
+<style>
+body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#101113;color:#f5f6f8;font-family:system-ui,-apple-system,sans-serif;padding:24px}}
+.card{{max-width:440px;width:100%;background:#1c1d20;border:1px solid #2b2d33;border-radius:18px;padding:28px;text-align:center}}
+h1{{margin:0 0 8px;font-size:1.5rem;letter-spacing:.08em}}
+p{{color:#a1a5b0;font-size:.92rem;line-height:1.5;margin:8px 0 20px}}
+.btn{{display:inline-block;background:#ffb343;color:#101113;text-decoration:none;font-weight:700;padding:13px 22px;border-radius:12px;font-size:.98rem}}
+.meta{{margin-top:18px;font-size:.8rem;color:#7e828d}}
+</style></head><body><div class="card">
+<h1>KANTOK</h1>
+<p>Motor local activo en este equipo.<br/><strong>{ready_n}/{total_n}</strong> canciones listas en tu biblioteca privada.</p>
+<a class="btn" href="{open_url}">Abrir KANTOK ahora</a>
+<div class="meta">Dispositivos recordados: {active_devs} · 100% local (127.0.0.1:{ctx.port})</div>
+</div></body></html>"""
+                self._send_html(HTTPStatus.OK, html)
+                return
 
             # 1. Descubrimiento seguro sin exponer canciones privadas ni archivos
             if req_path in ("/health", "/api/health"):
@@ -425,11 +580,19 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
                         "service": "kantok-local-engine",
                         "version": ENGINE_VERSION,
                         "authRequired": True,
+                        "localAutoPairSupported": True,
                         "readyCount": lib["queue"]["completed"],
                         "totalCount": lib["queue"]["totalDetected"],
                         "queueStatus": lib["queue"]["status"],
                     },
                 )
+                return
+
+            # 1b. Lista de dispositivos autorizados recordados (requiere autorización)
+            if req_path == "/api/devices":
+                if not self._require_auth():
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True, "devices": ctx.list_devices()})
                 return
 
             # 2. Verificación de token guardado
@@ -487,7 +650,84 @@ def make_handler_class(ctx: KantokLocalEngineContext) -> type[BaseHTTPRequestHan
             parsed = urllib.parse.urlparse(self.path)
             req_path = urllib.parse.unquote(parsed.path)
 
-            # 1. Emparejamiento por código de 6 dígitos (intercambia código -> token de sesión)
+            # 1a. Autorización local inmediata para la propia PC (sin códigos manuales de 6 dígitos)
+            if req_path == "/api/pair/local-auto":
+                if not self._check_origin_allowed_if_present():
+                    return
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
+                try:
+                    body = json.loads(raw.decode("utf-8")) if raw else {}
+                except Exception:
+                    body = {}
+                label = str(body.get("deviceLabel") or "Esta computadora")
+                dev = ctx.register_device(label=label, role="host")
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "token": ctx.token,
+                        "deviceId": dev["deviceId"],
+                        "device": dev,
+                        "version": ENGINE_VERSION,
+                    },
+                )
+                return
+
+            # 1b. Crear invitación QR temporal desde el motor local (requiere auth)
+            if req_path == "/api/qr/create":
+                if not self._require_auth():
+                    return
+                invite = ctx.create_qr_invite(ttl_sec=600)
+                self._send_json(HTTPStatus.OK, {"ok": True, **invite})
+                return
+
+            # 1c. Canjear QR temporal sin código manual
+            if req_path == "/api/pair/qr":
+                if not self._check_origin_allowed_if_present():
+                    return
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(min(length, 4096))
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "JSON inválido."})
+                    return
+                qr_tok = str(body.get("qrToken") or "").strip()
+                label = str(body.get("deviceLabel") or "Dispositivo autorizado por QR")
+                res = ctx.redeem_qr_invite(qr_tok, label)
+                if not res:
+                    self._send_json(
+                        HTTPStatus.UNAUTHORIZED,
+                        {"ok": False, "error": "El código QR expiró o no es válido."},
+                    )
+                    return
+                self._send_json(HTTPStatus.OK, res)
+                return
+
+            # 1d. Revocar uno o todos los dispositivos autorizados
+            if req_path == "/api/devices/revoke":
+                if not self._require_auth():
+                    return
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
+                try:
+                    body = json.loads(raw.decode("utf-8")) if raw else {}
+                except Exception:
+                    body = {}
+                dev_id = body.get("deviceId")
+                revoke_all = bool(body.get("all", False))
+                revoked_count = ctx.revoke_devices(
+                    device_id=str(dev_id) if dev_id else None,
+                    revoke_all=revoke_all,
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "revokedCount": revoked_count, "devices": ctx.list_devices()},
+                )
+                return
+
+            # 1. Emparejamiento heredado por código o token (compatibilidad hacia atrás)
             if req_path == "/api/pair":
                 if not self._check_origin_allowed_if_present():
                     return

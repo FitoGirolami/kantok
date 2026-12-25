@@ -65,8 +65,9 @@ def test_companion_qr_pairing_explicit_auth_and_sdp_exchange(tmp_path: Path) -> 
 
         sid = created["sessionId"]
         pin = created["pin"]
+        invite = created["inviteToken"]
         host_secret = created["hostSecret"]
-        assert f"sid={sid}&pin={pin}" in created["qrUrl"]
+        assert f"sid={sid}&invite={invite}" in created["qrUrl"]
 
         # 2. Teléfono con PIN incorrecto -> 401
         st_bad, _, _ = _req(

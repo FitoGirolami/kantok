@@ -17,10 +17,12 @@ import {
   Pause,
   Play,
   Plus,
+  QrCode,
   RotateCcw,
   Search,
   Settings,
   Unlink,
+  UserX,
   Volume2,
   X,
   AlertTriangle,
@@ -29,11 +31,14 @@ import type { KantokLocale, KantokTranslations } from '../i18n/translations';
 import type { AudioEngineMode } from '../audio/nativeEngineClient';
 import { findActiveLyricsIndex } from '../rockvox/lrcParser';
 import {
+  autoPairLocalDevice,
   clearStoredEngineToken,
   consumeUrlFragmentToken,
-  pairWithLocalEngine,
+  fetchAuthorizedLocalDevices,
   probeAndFetchHybridLibrary,
+  revokeAuthorizedLocalDevice,
   uploadAudioToHybridEngine,
+  type AuthorizedLocalDevice,
   type LocalEngineStatus,
 } from '../rockvox/localEngineClient';
 import type { SafetyStatus, TrackState } from '../types/audio';
@@ -66,6 +71,7 @@ interface KantokKaraokeStageProps {
   onOpenLab: () => void;
   onOpenRemoteMonitor: () => void;
   remoteMonitorActive?: boolean;
+  sharedQueueCount?: number;
   audioEngineMode?: AudioEngineMode;
   nativeEngineAvailable?: boolean;
   onAudioEngineModeChange?: (mode: AudioEngineMode) => void;
@@ -128,6 +134,7 @@ export function KantokKaraokeStage({
   onOpenLab,
   onOpenRemoteMonitor,
   remoteMonitorActive,
+  sharedQueueCount = 0,
   audioEngineMode = 'web',
   nativeEngineAvailable = false,
   onAudioEngineModeChange,
@@ -162,10 +169,10 @@ export function KantokKaraokeStage({
   const [uploading, setUploading] = useState(false);
   const [libraryToast, setLibraryToast] = useState<string | null>(null);
 
-  // Vinculación segura por código de 6 dígitos
-  const [pairingCode, setPairingCode] = useState('');
+  // Vinculación local automática (sin códigos manuales) y dispositivos recordados con revocación
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
+  const [authorizedDevices, setAuthorizedDevices] = useState<AuthorizedLocalDevice[]>([]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLParagraphElement | null>(null);
@@ -315,24 +322,35 @@ export function KantokKaraokeStage({
     }
   };
 
-  const handleSubmitPairing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pairingCode.trim()) return;
+  const handleOneClickConnectLocal = async () => {
     setPairingBusy(true);
     setPairingError(null);
-    const res = await pairWithLocalEngine(pairingCode);
+    const tok = await autoPairLocalDevice();
     setPairingBusy(false);
-    if (res.ok) {
-      setPairingCode('');
+    if (tok) {
       await refreshHybridLibrary();
     } else {
-      setPairingError(res.error || 'Error de vinculación.');
+      setPairingError('No se pudo conectar automáticamente con el motor local.');
     }
   };
 
   const handleUnlinkEngine = async () => {
     clearStoredEngineToken();
     await refreshHybridLibrary();
+  };
+
+  useEffect(() => {
+    if (settingsOpen && engineStatus.state === 'connected_engine') {
+      void fetchAuthorizedLocalDevices().then(setAuthorizedDevices);
+    }
+  }, [settingsOpen, engineStatus.state]);
+
+  const handleRevokeLocalDevice = async (deviceId?: string, all = false) => {
+    const updated = await revokeAuthorizedLocalDevice(deviceId, all);
+    if (updated) {
+      setAuthorizedDevices(updated);
+      await refreshHybridLibrary();
+    }
   };
 
   const demoMatchesSearch = useMemo(() => {
@@ -410,16 +428,20 @@ export function KantokKaraokeStage({
             </div>
           )}
 
-          {remoteMonitorActive && (
-            <button
-              type="button"
-              className="k-btn k-btn-mic-on"
-              style={{ padding: '5px 11px', fontSize: '0.76rem', borderRadius: 999 }}
-              onClick={onOpenRemoteMonitor}
-            >
-              Live Monitor
-            </button>
-          )}
+          <button
+            type="button"
+            className={`k-btn ${remoteMonitorActive ? 'k-btn-mic-on' : ''}`}
+            style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: 999 }}
+            onClick={onOpenRemoteMonitor}
+            title="Compartir sesión de karaoke mediante QR"
+          >
+            <QrCode size={15} />
+            {remoteMonitorActive
+              ? sharedQueueCount > 0
+                ? `Sesión QR · ${sharedQueueCount}`
+                : 'Sesión QR activa'
+              : 'Sesión QR'}
+          </button>
 
           {engineStatus.state === 'connected_engine' && (
             <span className="k-engine-badge" title={engineStatus.engineUrl}>
@@ -498,33 +520,26 @@ export function KantokKaraokeStage({
             </div>
           )}
 
-          {/* Barra discreta de vinculación autorizada cuando KANTOK Local Engine se detecta en 127.0.0.1 */}
+          {/* Conexión directa en 1 clic si KANTOK Local Engine está activo sin sesión aún (0 códigos manuales) */}
           {engineStatus.state === 'pairing_required' && (
             <div className="k-pairing-bar">
               <div className="k-pairing-info">
                 <Link2 size={16} color="#FFB343" />
                 <span>
-                  {t.localEnginePairingNeeded}
-                  {engineStatus.totalCount > 0 ? ` (${engineStatus.readyCount}/${engineStatus.totalCount})` : ''}
+                  Biblioteca local lista
+                  {engineStatus.totalCount > 0
+                    ? ` (${engineStatus.readyCount}/${engineStatus.totalCount})`
+                    : ''}
                 </span>
               </div>
-              <form className="k-pairing-form" onSubmit={(e) => void handleSubmitPairing(e)}>
-                <input
-                  type="text"
-                  className="k-pairing-input"
-                  value={pairingCode}
-                  onChange={(e) => setPairingCode(e.target.value)}
-                  placeholder={t.localEngineCodePlaceholder}
-                  aria-label={t.localEngineCodePlaceholder}
-                />
-                <button
-                  type="submit"
-                  className="k-btn k-btn-amber"
-                  disabled={pairingBusy || !pairingCode.trim()}
-                >
-                  {pairingBusy ? <Loader2 size={14} className="k-spin" /> : t.localEngineConnectBtn}
-                </button>
-              </form>
+              <button
+                type="button"
+                className="k-btn k-btn-amber"
+                disabled={pairingBusy}
+                onClick={() => void handleOneClickConnectLocal()}
+              >
+                {pairingBusy ? <Loader2 size={14} className="k-spin" /> : 'Conectar ahora'}
+              </button>
               {pairingError && (
                 <div style={{ width: '100%', fontSize: '0.78rem', color: '#fecaca' }}>
                   {pairingError}
@@ -1028,23 +1043,69 @@ export function KantokKaraokeStage({
               </div>
 
               {engineStatus.state === 'pairing_required' && (
-                <form className="k-pairing-form" onSubmit={(e) => void handleSubmitPairing(e)}>
-                  <input
-                    type="text"
-                    className="k-pairing-input"
-                    style={{ flex: 1 }}
-                    value={pairingCode}
-                    onChange={(e) => setPairingCode(e.target.value)}
-                    placeholder={t.localEngineCodePlaceholder}
-                  />
-                  <button
-                    type="submit"
-                    className="k-btn k-btn-amber"
-                    disabled={pairingBusy || !pairingCode.trim()}
+                <button
+                  type="button"
+                  className="k-btn k-btn-amber"
+                  style={{ marginTop: 8 }}
+                  disabled={pairingBusy}
+                  onClick={() => void handleOneClickConnectLocal()}
+                >
+                  {pairingBusy ? <Loader2 size={14} className="k-spin" /> : 'Conectar biblioteca local'}
+                </button>
+              )}
+
+              {engineStatus.state === 'connected_engine' && authorizedDevices.length > 0 && (
+                <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '0.78rem',
+                      color: '#A1A5B0',
+                    }}
                   >
-                    {t.localEngineConnectBtn}
-                  </button>
-                </form>
+                    <span>
+                      Dispositivos recordados ({authorizedDevices.filter((d) => !d.revoked).length})
+                    </span>
+                    <button
+                      type="button"
+                      className="k-btn k-btn-ghost"
+                      style={{ fontSize: '0.74rem', color: '#FCA5A5', padding: '2px 6px' }}
+                      onClick={() => void handleRevokeLocalDevice(undefined, true)}
+                    >
+                      Revocar todos
+                    </button>
+                  </div>
+                  {authorizedDevices
+                    .filter((d) => !d.revoked)
+                    .slice(0, 5)
+                    .map((dev) => (
+                      <div
+                        key={dev.deviceId}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '6px 9px',
+                          borderRadius: 8,
+                          background: '#16171a',
+                          fontSize: '0.78rem',
+                        }}
+                      >
+                        <span>{dev.label}</span>
+                        <button
+                          type="button"
+                          className="k-btn k-btn-ghost"
+                          style={{ color: '#FCA5A5', fontSize: '0.74rem', padding: '3px 6px' }}
+                          onClick={() => void handleRevokeLocalDevice(dev.deviceId, false)}
+                        >
+                          <UserX size={12} />
+                          Revocar
+                        </button>
+                      </div>
+                    ))}
+                </div>
               )}
 
               {engineStatus.state === 'disconnected' && (
