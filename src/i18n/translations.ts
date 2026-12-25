@@ -97,6 +97,10 @@ export interface KantokTranslations {
   localEngineDisconnectBtn: string;
   localEngineHint: string;
   openRemoteMonitor: string;
+  audioEngineLabel: string;
+  audioEngineWeb: string;
+  audioEngineNative: string;
+  audioEngineFallbackNotice: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -208,6 +212,10 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineDisconnectBtn: 'Desvincular',
     localEngineHint: 'Inicia run_local_engine.py en tu equipo para acceder a tu biblioteca privada.',
     openRemoteMonitor: 'Monitor remoto inalámbrico (Experimental)',
+    audioEngineLabel: 'Motor de audio',
+    audioEngineWeb: 'Web',
+    audioEngineNative: 'Native',
+    audioEngineFallbackNotice: 'Motor nativo desconectado: cambiando con seguridad al motor Web.',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -316,6 +324,10 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineDisconnectBtn: 'Unlink',
     localEngineHint: 'Run run_local_engine.py locally to connect your private library.',
     openRemoteMonitor: 'Wireless remote monitor (Experimental)',
+    audioEngineLabel: 'Audio engine',
+    audioEngineWeb: 'Web',
+    audioEngineNative: 'Native',
+    audioEngineFallbackNotice: 'Native engine disconnected: safely switched back to Web engine.',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -424,6 +436,10 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     localEngineDisconnectBtn: 'Desvincular',
     localEngineHint: 'Execute run_local_engine.py localmente para conectar sua biblioteca privada.',
     openRemoteMonitor: 'Monitor remoto sem fio (Experimental)',
+    audioEngineLabel: 'Motor de áudio',
+    audioEngineWeb: 'Web',
+    audioEngineNative: 'Native',
+    audioEngineFallbackNotice: 'Motor nativo desconectado: alternando com segurança para o motor Web.',
   },
 };
 

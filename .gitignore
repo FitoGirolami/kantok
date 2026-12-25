@@ -51,6 +51,11 @@ benchmarks/private/
 benchmarks/snapshots/
 KANTOK_LIBRARY_REPORT.json
 
+# Compilación del motor nativo Rust (no subir binarios pesados ni caché Cargo)
+native-engine/target/
+native-engine/dist/*.exe
+native-engine/dist/*.pdb
+
 # Sistema operativo / editores
 .DS_Store
 Thumbs.db

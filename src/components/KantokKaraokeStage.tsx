@@ -26,6 +26,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type { KantokLocale, KantokTranslations } from '../i18n/translations';
+import type { AudioEngineMode } from '../audio/nativeEngineClient';
 import { findActiveLyricsIndex } from '../rockvox/lrcParser';
 import {
   clearStoredEngineToken,
@@ -65,6 +66,9 @@ interface KantokKaraokeStageProps {
   onOpenLab: () => void;
   onOpenRemoteMonitor: () => void;
   remoteMonitorActive?: boolean;
+  audioEngineMode?: AudioEngineMode;
+  nativeEngineAvailable?: boolean;
+  onAudioEngineModeChange?: (mode: AudioEngineMode) => void;
   onPlay: () => void;
   onPause: () => void;
   onRestart: () => void;
@@ -124,6 +128,9 @@ export function KantokKaraokeStage({
   onOpenLab,
   onOpenRemoteMonitor,
   remoteMonitorActive,
+  audioEngineMode = 'web',
+  nativeEngineAvailable = false,
+  onAudioEngineModeChange,
   onPlay,
   onPause,
   onRestart,
@@ -379,6 +386,30 @@ export function KantokKaraokeStage({
         </div>
 
         <div className="kantok-top-actions">
+          {onAudioEngineModeChange && (
+            <div className="k-presets" role="group" aria-label={t.audioEngineLabel}>
+              <span className="k-presets-label">{t.audioEngineLabel}</span>
+              <button
+                type="button"
+                className={audioEngineMode === 'web' ? 'active' : ''}
+                onClick={() => onAudioEngineModeChange('web')}
+              >
+                {t.audioEngineWeb}
+              </button>
+              <button
+                type="button"
+                className={audioEngineMode === 'native' ? 'active' : ''}
+                disabled={!nativeEngineAvailable && audioEngineMode !== 'native'}
+                onClick={() => onAudioEngineModeChange('native')}
+                style={{
+                  opacity: nativeEngineAvailable || audioEngineMode === 'native' ? 1 : 0.45,
+                }}
+              >
+                {t.audioEngineNative}
+              </button>
+            </div>
+          )}
+
           {remoteMonitorActive && (
             <button
               type="button"

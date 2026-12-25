@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLabEngine } from './audio/AudioLabEngine';
+import {
+  fetchNativeStatus,
+  loadSongInNativeEngine,
+  probeNativeEngineHealth,
+  sendNativeParams,
+  sendNativeTransport,
+  type AudioEngineMode,
+} from './audio/nativeEngineClient';
 import { BackingTrackPlayer } from './components/BackingTrackPlayer';
 import { CalibrationLab } from './components/CalibrationLab';
 import { CatalogPreview } from './components/CatalogPreview';
@@ -170,6 +178,12 @@ function KantokStudioApp() {
   const [guideVocalEnabled, setGuideVocalEnabled] = useState(false);
   const [guideVocalVolume, setGuideVocalVolume] = useState(0.65);
   const [stemMode, setStemMode] = useState<RockvoxStemMode>('karaoke_mix');
+
+  // KANTOK Native Audio Engine 1.0 (Experimental): Web / Native transparente sin rutas duplicadas
+  const [audioEngineMode, setAudioEngineMode] = useState<AudioEngineMode>('web');
+  const [nativeEngineAvailable, setNativeEngineAvailable] = useState(false);
+  const [activePackageFolder, setActivePackageFolder] = useState<string | null>(null);
+  const nativeFailCountRef = useRef(0);
 
   // Estado KANTOK Voice (Fase II — Corrección Vocal y Vocal Match)
   const [activePreset, setActivePreset] = useState<KantokPresetId>('rock_studio');
@@ -350,15 +364,159 @@ function KantokStudioApp() {
         intensa: 'intensa',
       };
       handleSelectKantokPreset(map[preset]);
+      if (audioEngineMode === 'native') {
+        void sendNativeParams({ preset });
+      }
     },
-    [handleSelectKantokPreset]
+    [handleSelectKantokPreset, audioEngineMode]
   );
+
+  // Detección automática no intrusiva de KANTOK Native Audio Engine (127.0.0.1:47893)
+  useEffect(() => {
+    const controller = new AbortController();
+    const check = async () => {
+      const h = await probeNativeEngineHealth(controller.signal);
+      if (!controller.signal.aborted) {
+        setNativeEngineAvailable(h.available && h.ready);
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 5000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // Conmutación segura Web <-> Native evitando rutas de audio duplicadas
+  const handleAudioEngineModeChange = useCallback(
+    async (nextMode: AudioEngineMode) => {
+      if (nextMode === audioEngineMode) return;
+      const webEngine = engineRef.current;
+
+      if (nextMode === 'native') {
+        const health = await probeNativeEngineHealth();
+        if (!health.available || !health.ready) {
+          setNativeEngineAvailable(false);
+          setAudioEngineMode('web');
+          return;
+        }
+        // Silenciar y pausar completamente el motor Web para evitar audio duplicado
+        webEngine?.pauseTrack();
+        webEngine?.disableMicrophone();
+        webEngine?.setMonitoringEnabled(false);
+
+        setAudioEngineMode('native');
+        nativeFailCountRef.current = 0;
+
+        await sendNativeParams({
+          preset: simplePreset,
+          micEnabled: false,
+          micVolume,
+          musicVolume: trackVolume,
+          guideVocalEnabled,
+          panicMute: false,
+        });
+        setMicActive(false);
+
+        if (activePackageFolder) {
+          const loaded = await loadSongInNativeEngine(activePackageFolder);
+          if (loaded.ok && track.currentTimeSec > 0.2) {
+            await sendNativeTransport('seek', track.currentTimeSec);
+          }
+        }
+      } else {
+        // Silenciar y pausar inmediatamente el motor Nativo antes de devolver el control a Web
+        await sendNativeParams({ micEnabled: false });
+        await sendNativeTransport('pause');
+        setAudioEngineMode('web');
+        setMicActive(false);
+      }
+    },
+    [
+      audioEngineMode,
+      simplePreset,
+      micVolume,
+      trackVolume,
+      guideVocalEnabled,
+      activePackageFolder,
+      track.currentTimeSec,
+    ]
+  );
+
+  // Sincronización de reloj, letras y seguridad acústica cuando el motor Native está activo
+  useEffect(() => {
+    if (audioEngineMode !== 'native') return;
+    let cancelled = false;
+    const intervalMs = track.isPlaying || micActive ? 120 : 1200;
+
+    const poll = async () => {
+      const st = await fetchNativeStatus();
+      if (cancelled) return;
+      if (!st || st.deviceDisconnected || !st.streamRunning) {
+        nativeFailCountRef.current += 1;
+        if (nativeFailCountRef.current >= 3 || st?.deviceDisconnected) {
+          setAudioEngineMode('web');
+          setNativeEngineAvailable(false);
+          setMicActive(false);
+          setErrorBanner(t.audioEngineFallbackNotice);
+        }
+        return;
+      }
+      nativeFailCountRef.current = 0;
+      setMicActive(st.micEnabled);
+      setTrack((prev) => ({
+        ...prev,
+        isPlaying: st.playing,
+        currentTimeSec: st.currentTimeSec,
+        durationSec: st.durationSec > 0 ? st.durationSec : prev.durationSec,
+      }));
+      setSafety((prev) => ({
+        ...prev,
+        monitoringEnabled: st.micEnabled && !st.safety.feedbackAutoMuted,
+        clippingMic: st.safety.clippingMic,
+        feedbackRiskDetected: st.safety.feedbackDetected,
+        feedbackFrequencyHz:
+          st.safety.feedbackPeakHz > 0 ? st.safety.feedbackPeakHz : prev.feedbackFrequencyHz,
+        feedbackAutoMuteCount: st.safety.feedbackAutoMuteCount,
+        limiterReductionDb: st.safety.limiterReductionDb,
+      }));
+    };
+
+    void poll();
+    const id = window.setInterval(() => void poll(), intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [audioEngineMode, track.isPlaying, micActive, t.audioEngineFallbackNotice]);
 
   // En KANTOK principal, activar el micrófono habilita automáticamente asistencia vocal y monitorización segura
   const handleToggleMicAutoAssist = useCallback(async () => {
+    setErrorBanner(null);
+
+    if (audioEngineMode === 'native') {
+      const nextMic = !micActive;
+      const st = await sendNativeParams({
+        micEnabled: nextMic,
+        preset: simplePreset,
+        micVolume,
+        musicVolume: trackVolume,
+        panicMute: false,
+      });
+      if (st) {
+        setMicActive(st.micEnabled);
+      } else {
+        setAudioEngineMode('web');
+        setNativeEngineAvailable(false);
+        setMicActive(false);
+        setErrorBanner(t.audioEngineFallbackNotice);
+      }
+      return;
+    }
+
     const engine = engineRef.current;
     if (!engine) return;
-    setErrorBanner(null);
 
     if (micActive) {
       engine.disableMicrophone();
@@ -382,7 +540,17 @@ function KantokStudioApp() {
         engine.setMonitoringEnabled(true);
       }
     }
-  }, [micActive, calibration.enabled, kantokPitch, kantokFx]);
+  }, [
+    audioEngineMode,
+    micActive,
+    simplePreset,
+    micVolume,
+    trackVolume,
+    calibration.enabled,
+    kantokPitch,
+    kantokFx,
+    t.audioEngineFallbackNotice,
+  ]);
 
   const noteAnalysis = useMemo(() => {
     if (!pitchFrame?.voiced || pitchFrame.frequency === null) return null;
@@ -559,6 +727,7 @@ function KantokStudioApp() {
       setErrorBanner(null);
       setLoadingTrack(true);
       setPrepStage('reading');
+      setActivePackageFolder(packageFolder ?? null);
       try {
         const parsed = await loadRockvoxFromLocalDevServer(
           packageFolder,
@@ -574,6 +743,27 @@ function KantokStudioApp() {
         setSelectedKey(parsed.pkg.manifest.metadata.key);
         setSelectedScale(parsed.pkg.manifest.metadata.scale);
         setPrepStage('decoding');
+
+        if (audioEngineMode === 'native' && packageFolder) {
+          const nativeRes = await loadSongInNativeEngine(packageFolder);
+          if (nativeRes.ok) {
+            setTrack({
+              loaded: true,
+              title: parsed.pkg.manifest.metadata.title,
+              subtitle: `KANTOK Native · ${parsed.pkg.manifest.metadata.artist}`,
+              sourceType: 'local_file',
+              isPlaying: false,
+              currentTimeSec: 0,
+              durationSec: nativeRes.durationSec ?? 0,
+              sampleRate: 48000,
+              channels: 2,
+            });
+            if (!signal?.aborted) setPrepStage('ready');
+            return;
+          }
+          // Si falla la carga nativa, caer con seguridad al motor Web
+          setAudioEngineMode('web');
+        }
 
         const currentEngine = engineRef.current;
         if (!currentEngine || signal?.aborted) return;
@@ -599,7 +789,7 @@ function KantokStudioApp() {
         }
       }
     },
-    []
+    [audioEngineMode]
   );
 
   // Estado experimental KANTOK Remote Monitor & Live Companion (WebRTC LAN)
@@ -788,28 +978,83 @@ function KantokStudioApp() {
           onOpenLab={() => setViewMode('lab')}
           onOpenRemoteMonitor={() => setRemoteMonitorOpen(true)}
           remoteMonitorActive={Boolean(companionSession)}
-          onPlay={() => void engineRef.current?.playTrack()}
-          onPause={() => engineRef.current?.pauseTrack()}
-          onRestart={() => engineRef.current?.seekTrack(0)}
-          onSeek={(sec) => engineRef.current?.seekTrack(sec)}
+          audioEngineMode={audioEngineMode}
+          nativeEngineAvailable={nativeEngineAvailable}
+          onAudioEngineModeChange={(mode) => void handleAudioEngineModeChange(mode)}
+          onPlay={() => {
+            if (audioEngineMode === 'native') {
+              void sendNativeTransport('play');
+              setTrack((prev) => ({ ...prev, isPlaying: true }));
+            } else {
+              void engineRef.current?.playTrack();
+            }
+          }}
+          onPause={() => {
+            if (audioEngineMode === 'native') {
+              void sendNativeTransport('pause');
+              setTrack((prev) => ({ ...prev, isPlaying: false }));
+            } else {
+              engineRef.current?.pauseTrack();
+            }
+          }}
+          onRestart={() => {
+            if (audioEngineMode === 'native') {
+              void sendNativeTransport('restart');
+              setTrack((prev) => ({ ...prev, currentTimeSec: 0 }));
+            } else {
+              engineRef.current?.seekTrack(0);
+            }
+          }}
+          onSeek={(sec) => {
+            if (audioEngineMode === 'native') {
+              void sendNativeTransport('seek', sec);
+              setTrack((prev) => ({ ...prev, currentTimeSec: sec }));
+            } else {
+              engineRef.current?.seekTrack(sec);
+            }
+          }}
           onToggleMicWithAutoAssist={() => void handleToggleMicAutoAssist()}
           onMicVolumeChange={(v) => {
             setMicVolume(v);
-            engineRef.current?.setMicVolume(v);
+            if (audioEngineMode === 'native') {
+              void sendNativeParams({ micVolume: v });
+            } else {
+              engineRef.current?.setMicVolume(v);
+            }
           }}
           onTrackVolumeChange={(v) => {
             setTrackVolume(v);
-            engineRef.current?.setTrackVolume(v);
+            if (audioEngineMode === 'native') {
+              void sendNativeParams({ musicVolume: v });
+            } else {
+              engineRef.current?.setTrackVolume(v);
+            }
           }}
           onSimplePresetChange={handleSimplePresetChange}
           onToggleGuideVocal={() => {
             const next = !guideVocalEnabled;
             setGuideVocalEnabled(next);
-            engineRef.current?.setGuideVocalEnabled(next);
+            if (audioEngineMode === 'native') {
+              void sendNativeParams({ guideVocalEnabled: next });
+            } else {
+              engineRef.current?.setGuideVocalEnabled(next);
+            }
           }}
-          onSelectRockvoxFolder={(files) => void handleSelectRockvoxDirectory(files)}
-          onSelectDemoSong={() => void handleLoadSyntheticRockvox()}
-          onSelectAudioFile={(file) => void handleUploadFile(file)}
+          onSelectRockvoxFolder={(files) => {
+            if (audioEngineMode === 'native') void handleAudioEngineModeChange('web');
+            setActivePackageFolder(null);
+            void handleSelectRockvoxDirectory(files);
+          }}
+          onSelectDemoSong={() => {
+            if (audioEngineMode === 'native') void handleAudioEngineModeChange('web');
+            setActivePackageFolder(null);
+            void handleLoadSyntheticRockvox();
+          }}
+          onSelectAudioFile={(file) => {
+            if (audioEngineMode === 'native') void handleAudioEngineModeChange('web');
+            setActivePackageFolder(null);
+            void handleUploadFile(file);
+          }}
           onSelectLocalDevPilot={(folder, preferRemoteEngine) =>
             void handleLoadLocalDevPilot(folder, undefined, preferRemoteEngine)
           }
