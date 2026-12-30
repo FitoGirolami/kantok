@@ -184,6 +184,41 @@ impl VocalPlateReverb {
     }
 }
 
+/// Doblador vocal paralelo preasignado (0 asignaciones RT, 0.00 ms añadidos a la voz directa).
+/// Genera engrosamiento natural de estudio mediante micro-retardo modulado (~16–21 ms).
+struct VocalDoubler {
+    buf: [f32; 2048],
+    write_idx: usize,
+    lfo_phase: f32,
+}
+
+impl VocalDoubler {
+    fn new() -> Self {
+        Self {
+            buf: [0.0; 2048],
+            write_idx: 0,
+            lfo_phase: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32, sr: f32) -> f32 {
+        self.buf[self.write_idx & 2047] = x;
+        self.lfo_phase += 0.85 / sr;
+        if self.lfo_phase >= 1.0 {
+            self.lfo_phase -= 1.0;
+        }
+        let mod_ms = 17.5 + 3.2 * (2.0 * PI * self.lfo_phase).sin();
+        let delay = (mod_ms * 0.001 * sr).clamp(128.0, 1800.0);
+        let d_int = delay.floor() as usize;
+        let frac = delay - d_int as f32;
+        let s0 = self.buf[self.write_idx.wrapping_sub(d_int) & 2047];
+        let s1 = self.buf[self.write_idx.wrapping_sub(d_int + 1) & 2047];
+        self.write_idx = self.write_idx.wrapping_add(1);
+        s0 + (s1 - s0) * frac
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct VocalMatchTargets {
     pub high_pass_hz: f32,
@@ -223,6 +258,10 @@ pub struct VocalMatchConfig {
     pub intensity: f32,          // 0..100
     pub compression_amount: f32, // 0..100
     pub reverb_amount: f32,      // 0..100
+    pub saturation_amount: f32,  // 0..100
+    pub doubler_amount: f32,     // 0..100
+    pub depth: f32,              // −100..+100 (cuerpo/graves vocales)
+    pub brightness: f32,         // −100..+100 (presencia/brillo vocal)
     pub live_mode: bool,
 }
 
@@ -233,6 +272,10 @@ impl Default for VocalMatchConfig {
             intensity: 80.0,
             compression_amount: 55.0,
             reverb_amount: 24.0,
+            saturation_amount: 18.0,
+            doubler_amount: 12.0,
+            depth: 5.0,
+            brightness: 10.0,
             live_mode: true,
         }
     }
@@ -255,6 +298,7 @@ pub struct VocalMatchDsp {
 
     comp_env: f32,
     reverb: VocalPlateReverb,
+    doubler: VocalDoubler,
     limiter_reduction_db: f32,
 }
 
@@ -274,6 +318,7 @@ impl VocalMatchDsp {
             body_env: 0.0,
             comp_env: 0.0,
             reverb: VocalPlateReverb::new(),
+            doubler: VocalDoubler::new(),
             limiter_reduction_db: 0.0,
         };
         dsp.sibilance_bp.set_bandpass(sample_rate, 6800.0, 2.2);
@@ -297,6 +342,9 @@ impl VocalMatchDsp {
         } else {
             0.0
         };
+        let depth_db = (self.config.depth.clamp(-100.0, 100.0) / 100.0) * 5.5;
+        let bright_db = (self.config.brightness.clamp(-100.0, 100.0) / 100.0) * 5.0;
+
         self.hpf.set_highpass(
             self.sample_rate,
             self.targets.high_pass_hz.clamp(70.0, 140.0),
@@ -304,26 +352,29 @@ impl VocalMatchDsp {
         );
         self.eq_warmth.set_peaking(
             self.sample_rate,
-            240.0,
-            1.1,
-            self.targets.warmth_gain_db.clamp(-4.0, 4.0) * scale,
+            220.0,
+            1.0,
+            (self.targets.warmth_gain_db.clamp(-4.0, 4.0) * scale + depth_db).clamp(-7.5, 8.0),
         );
         self.eq_low_mid.set_peaking(
             self.sample_rate,
             550.0,
             1.2,
-            self.targets.low_mid_gain_db.clamp(-3.5, 3.5) * scale,
+            (self.targets.low_mid_gain_db.clamp(-3.5, 3.5) * scale + depth_db * 0.25)
+                .clamp(-5.5, 5.5),
         );
         self.eq_presence.set_peaking(
             self.sample_rate,
-            3200.0,
+            3300.0,
             1.0,
-            self.targets.presence_gain_db.clamp(-4.5, 4.5) * scale,
+            (self.targets.presence_gain_db.clamp(-4.5, 4.5) * scale + bright_db * 0.85)
+                .clamp(-6.5, 7.5),
         );
         self.eq_air.set_highshelf(
             self.sample_rate,
-            10000.0,
-            self.targets.air_gain_db.clamp(-4.0, 4.0) * scale,
+            9500.0,
+            (self.targets.air_gain_db.clamp(-4.0, 4.0) * scale + bright_db * 0.9)
+                .clamp(-6.5, 7.5),
         );
     }
 
@@ -391,21 +442,36 @@ impl VocalMatchDsp {
                     x *= gain * (1.0 + comp_f * 0.35);
                 }
 
-                // Saturación armónica cálida paralela
-                let drive = (self.targets.saturation_drive * int_f).clamp(0.0, 0.28);
+                // Saturación armónica moderada controlada por Voice Designer + Vocal Match
+                let sat_ctrl = (self.config.saturation_amount / 100.0).clamp(0.0, 1.0);
+                let drive = (self.targets.saturation_drive * int_f * 0.65 + sat_ctrl * 0.38)
+                    .clamp(0.0, 0.42);
                 if drive > 0.005 {
-                    let k = 1.0 + drive * 4.2;
+                    let k = 1.0 + drive * 5.2;
                     let sat = (k * x).tanh() / k.tanh();
-                    x = x * (1.0 - drive * 0.35) + sat * (drive * 0.35);
+                    x = x * (1.0 - drive * 0.45) + sat * (drive * 0.45);
                 }
+            } else if self.config.saturation_amount > 1.0 {
+                let sat_ctrl = (self.config.saturation_amount / 100.0).clamp(0.0, 1.0);
+                let drive = (sat_ctrl * 0.38).clamp(0.0, 0.42);
+                let k = 1.0 + drive * 5.2;
+                let sat = (k * x).tanh() / k.tanh();
+                x = x * (1.0 - drive * 0.45) + sat * (drive * 0.45);
+            }
+
+            // Doblaje vocal paralelo de estudio (0.00 ms sobre la señal directa)
+            if self.config.doubler_amount > 1.0 {
+                let dbl_mix = ((self.config.doubler_amount / 100.0).clamp(0.0, 1.0)) * 0.36;
+                let dbl = self.doubler.process(x, self.sample_rate);
+                x = x * (1.0 - dbl_mix * 0.3) + dbl * dbl_mix;
             }
 
             // Reverberación paralela adaptada al tema (0.00 ms añadidos a la señal directa, segura para monitores)
             if self.config.reverb_amount > 1.0 {
                 let rev_scale = (self.config.reverb_amount / 100.0).clamp(0.0, 1.0);
                 let song_wet = self.targets.reverb_wet.clamp(0.08, 0.35);
-                // Tope seguro de reverb (0.26) para dar espacio profesional sin excitar acoples en altavoces
-                let eff_wet = (song_wet * rev_scale * 1.15).clamp(0.0, 0.26);
+                // Tope seguro de reverb (0.28) para dar espacio profesional sin excitar acoples en altavoces
+                let eff_wet = (song_wet * rev_scale * 1.15).clamp(0.0, 0.28);
                 let rev_tail = self.reverb.process(x, self.targets.reverb_decay_sec);
                 x += rev_tail * eff_wet;
             }
@@ -442,6 +508,10 @@ mod tests {
             intensity: 80.0,
             compression_amount: 55.0,
             reverb_amount: 30.0,
+            saturation_amount: 20.0,
+            doubler_amount: 25.0,
+            depth: 10.0,
+            brightness: 15.0,
             live_mode: true,
         });
         let _ = dsp.process_sample(0.6);

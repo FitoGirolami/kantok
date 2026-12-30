@@ -21,6 +21,8 @@ import {
   RotateCcw,
   Search,
   Settings,
+  SlidersHorizontal,
+  Sparkles,
   Unlink,
   UserX,
   Volume2,
@@ -47,10 +49,31 @@ import type {
   LocalLibraryResponse,
   LocalLibrarySong,
 } from '../types/rockvox';
+import type {
+  SongKeyRecommendation,
+  VocalRangeProfile,
+} from '../dsp/vocalCalibration';
+import type {
+  KantokPitchConfig,
+  KantokVoiceFxConfig,
+  VoiceProfileId,
+} from '../types/kantokVoice';
 import { KantokLogo } from './KantokLogo';
+import { MyVoiceDrawer } from './MyVoiceDrawer';
 import { SongPickerModal, type PreparationStage } from './SongPickerModal';
 
-export type SimpleVoicePreset = 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
+export type SimpleVoicePreset = VoiceProfileId | 'intensa';
+
+const PROFILE_DISPLAY_NAMES: Record<VoiceProfileId, string> = {
+  smart_voice: 'Smart Voice',
+  natural: 'Natural',
+  rock: 'Rock',
+  deep_voice: 'Deep Voice',
+  bright_voice: 'Bright Voice',
+  studio: 'Studio',
+  hard_tune: 'Hard Tune',
+  live: 'Live',
+};
 
 interface KantokKaraokeStageProps {
   locale: KantokLocale;
@@ -63,6 +86,15 @@ interface KantokKaraokeStageProps {
   guideVocalEnabled: boolean;
   safety: SafetyStatus;
   simplePreset: SimpleVoicePreset;
+  activeVoiceProfile: VoiceProfileId;
+  pitchConfig: KantokPitchConfig;
+  fxConfig: KantokVoiceFxConfig;
+  songTransposeSemitones: number;
+  transposedKeyLabel: string;
+  activeTransposedChord: string | null;
+  vocalRange: VocalRangeProfile | null;
+  keyRecommendation: SongKeyRecommendation | null;
+  liveInputFreqHz: number | null;
   loading: boolean;
   prepStage: PreparationStage;
   errorBanner: string | null;
@@ -83,6 +115,13 @@ interface KantokKaraokeStageProps {
   onMicVolumeChange: (v: number) => void;
   onTrackVolumeChange: (v: number) => void;
   onSimplePresetChange: (preset: SimpleVoicePreset) => void;
+  onSelectVoiceProfile: (profileId: VoiceProfileId) => void;
+  onChangeVoicePitch: (patch: Partial<KantokPitchConfig>) => void;
+  onChangeVoiceFx: (patch: Partial<KantokVoiceFxConfig>) => void;
+  onSongTransposeChange: (semitones: number) => void;
+  onSaveVocalRange: (profile: VocalRangeProfile | null) => void;
+  onResetVoiceProfile: () => void;
+  onEnableMicForCalibration: () => Promise<void>;
   onToggleGuideVocal: () => void;
   onSelectRockvoxFolder: (files: FileList) => void;
   onSelectDemoSong: () => void;
@@ -125,7 +164,15 @@ export function KantokKaraokeStage({
   trackVolume,
   guideVocalEnabled,
   safety,
-  simplePreset,
+  activeVoiceProfile,
+  pitchConfig,
+  fxConfig,
+  songTransposeSemitones,
+  transposedKeyLabel,
+  activeTransposedChord,
+  vocalRange,
+  keyRecommendation,
+  liveInputFreqHz,
   loading,
   prepStage,
   errorBanner,
@@ -145,7 +192,13 @@ export function KantokKaraokeStage({
   onToggleMicWithAutoAssist,
   onMicVolumeChange,
   onTrackVolumeChange,
-  onSimplePresetChange,
+  onSelectVoiceProfile,
+  onChangeVoicePitch,
+  onChangeVoiceFx,
+  onSongTransposeChange,
+  onSaveVocalRange,
+  onResetVoiceProfile,
+  onEnableMicForCalibration,
   onToggleGuideVocal,
   onSelectRockvoxFolder,
   onSelectDemoSong,
@@ -157,6 +210,7 @@ export function KantokKaraokeStage({
     track.loaded ? 'karaoke' : 'library'
   );
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [myVoiceOpen, setMyVoiceOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -748,36 +802,83 @@ export function KantokKaraokeStage({
 
             {track.loaded && (
               <div className="kantok-stage-bar">
-                <div className="k-presets" role="group" aria-label={t.voicePresetLabel}>
-                  <span className="k-presets-label">{t.voicePresetLabel}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {/* Botón principal «Mi voz» (perfiles vocales + Voice Designer + calibración) */}
                   <button
                     type="button"
-                    className={simplePreset === 'smart_voice' || simplePreset === 'studio' ? 'active' : ''}
-                    onClick={() => onSimplePresetChange('smart_voice')}
+                    className="k-myvoice-btn"
+                    onClick={() => setMyVoiceOpen(true)}
                   >
-                    {t.presetSmartVoice}
+                    <SlidersHorizontal size={14} />
+                    {t.myVoiceBtn}
+                    <span>· {PROFILE_DISPLAY_NAMES[activeVoiceProfile]}</span>
                   </button>
-                  <button
-                    type="button"
-                    className={simplePreset === 'natural' ? 'active' : ''}
-                    onClick={() => onSimplePresetChange('natural')}
-                  >
-                    {t.presetNatural}
-                  </button>
-                  <button
-                    type="button"
-                    className={simplePreset === 'live' ? 'active' : ''}
-                    onClick={() => onSimplePresetChange('live')}
-                  >
-                    {t.presetLive}
-                  </button>
-                  <button
-                    type="button"
-                    className={simplePreset === 'intensa' ? 'active' : ''}
-                    onClick={() => onSimplePresetChange('intensa')}
-                  >
-                    {t.presetIntense}
-                  </button>
+
+                  {/* Control directo de tonalidad musical (−12 a +12 semitonos sin alterar tempo) */}
+                  <div className="k-transpose-pill" role="group" aria-label={t.songKeyLabel}>
+                    <span className="k-transpose-label">{t.songKeyLabel}</span>
+                    <button
+                      type="button"
+                      className="k-transpose-step"
+                      disabled={songTransposeSemitones <= -12}
+                      onClick={() => onSongTransposeChange(songTransposeSemitones - 1)}
+                      aria-label="Bajar un semitono"
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className={`k-transpose-val ${songTransposeSemitones !== 0 ? 'is-shifted' : ''}`}
+                      onClick={() => onSongTransposeChange(0)}
+                      title="Restablecer tonalidad original (0 st)"
+                    >
+                      {transposedKeyLabel}
+                      {songTransposeSemitones !== 0
+                        ? ` (${songTransposeSemitones > 0 ? '+' : ''}${songTransposeSemitones})`
+                        : ''}
+                    </button>
+                    <button
+                      type="button"
+                      className="k-transpose-step"
+                      disabled={songTransposeSemitones >= 12}
+                      onClick={() => onSongTransposeChange(songTransposeSemitones + 1)}
+                      aria-label="Subir un semitono"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  {keyRecommendation &&
+                    keyRecommendation.recommendedSemitones !== songTransposeSemitones && (
+                      <button
+                        type="button"
+                        className="k-btn"
+                        style={{
+                          padding: '5px 10px',
+                          fontSize: '0.75rem',
+                          borderRadius: 999,
+                          borderColor: 'rgba(255, 179, 67, 0.35)',
+                          color: '#FFB343',
+                        }}
+                        onClick={() =>
+                          onSongTransposeChange(keyRecommendation.recommendedSemitones)
+                        }
+                        title={keyRecommendation.reason}
+                      >
+                        <Sparkles size={12} />
+                        {t.suggestedKeyBtn}:{' '}
+                        {keyRecommendation.recommendedSemitones > 0
+                          ? `+${keyRecommendation.recommendedSemitones}`
+                          : keyRecommendation.recommendedSemitones}{' '}
+                        st
+                      </button>
+                    )}
+
+                  {activeTransposedChord && (
+                    <span className="k-chord-badge" title="Acorde activo transpuesto">
+                      {activeTransposedChord}
+                    </span>
+                  )}
                 </div>
 
                 {rockvoxPkg?.hasVocalsStem && (
@@ -1157,6 +1258,26 @@ export function KantokKaraokeStage({
           </div>
         </div>
       )}
+
+      <MyVoiceDrawer
+        open={myVoiceOpen}
+        activeProfile={activeVoiceProfile}
+        pitchConfig={pitchConfig}
+        fxConfig={fxConfig}
+        micActive={micActive}
+        liveInputFreqHz={liveInputFreqHz}
+        vocalRange={vocalRange}
+        keyRecommendation={keyRecommendation}
+        songTransposeSemitones={songTransposeSemitones}
+        onClose={() => setMyVoiceOpen(false)}
+        onSelectProfile={onSelectVoiceProfile}
+        onChangePitch={onChangeVoicePitch}
+        onChangeFx={onChangeVoiceFx}
+        onEnableMicForCalibration={onEnableMicForCalibration}
+        onSaveVocalRange={onSaveVocalRange}
+        onApplyRecommendedTranspose={onSongTransposeChange}
+        onResetProfile={onResetVoiceProfile}
+      />
 
       <SongPickerModal
         open={pickerOpen}

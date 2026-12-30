@@ -40,14 +40,14 @@ body.kantok-body {
   color: var(--k-text);
 }
 
-/* Top Navigation Bar (Minimal) */
+/* Top Navigation Bar (Minimal, sin solapamientos en 1280x800+) */
 .kantok-topbar {
-  height: 64px;
-  padding: 0 24px;
+  min-height: 64px;
+  padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   border-bottom: 1px solid var(--k-border);
   background: rgba(16, 17, 19, 0.88);
   backdrop-filter: blur(12px);
@@ -59,8 +59,10 @@ body.kantok-body {
 .kantok-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .kantok-wordmark {
@@ -107,6 +109,15 @@ body.kantok-body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.kantok-top-actions .k-presets,
+.kantok-top-actions .k-engine-badge,
+.kantok-top-actions .k-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .k-btn {
@@ -1165,4 +1176,310 @@ input[type='range'].k-slider::-webkit-slider-thumb {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+
+/* ==========================================================================
+   KANTOK — Transposición Musical Directa y Drawer «Mi voz» (Voice Designer)
+   ========================================================================== */
+
+.k-transpose-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 999px;
+  padding: 3px 6px;
+  font-size: 0.78rem;
+}
+
+.k-transpose-label {
+  color: var(--k-text-muted);
+  font-weight: 600;
+  padding: 0 6px 0 4px;
+}
+
+.k-transpose-step {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--k-border);
+  background: var(--k-surface-elevated);
+  color: var(--k-text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.k-transpose-step:hover:not(:disabled) {
+  background: var(--k-amber-soft);
+  border-color: var(--k-border-strong);
+  color: var(--k-amber);
+}
+
+.k-transpose-step:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.k-transpose-val {
+  border: none;
+  background: transparent;
+  color: var(--k-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.k-transpose-val.is-shifted {
+  color: var(--k-amber);
+  background: var(--k-amber-soft);
+}
+
+.k-chord-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 179, 67, 0.12);
+  border: 1px solid var(--k-border-strong);
+  color: var(--k-amber);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.k-myvoice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--k-border-strong);
+  background: var(--k-amber-soft);
+  color: var(--k-amber);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 100ms ease;
+}
+
+.k-myvoice-btn:hover {
+  background: rgba(255, 179, 67, 0.24);
+}
+
+.k-myvoice-btn span {
+  color: var(--k-text);
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.k-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(8, 9, 11, 0.64);
+  backdrop-filter: blur(6px);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.k-voice-drawer {
+  width: min(440px, 100vw);
+  height: 100%;
+  background: #151619;
+  border-left: 1px solid var(--k-border);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.55);
+}
+
+.k-drawer-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--k-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.k-drawer-head h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+}
+
+.k-drawer-head span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--k-text-secondary);
+}
+
+.k-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.k-vd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--k-border);
+}
+
+.k-vd-section:last-child {
+  border-bottom: none;
+}
+
+.k-vd-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--k-text-secondary);
+}
+
+.k-vd-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--k-text-secondary);
+  line-height: 1.45;
+}
+
+.k-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.k-profile-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--k-border);
+  background: var(--k-surface);
+  color: var(--k-text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.k-profile-card strong {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.k-profile-card span {
+  font-size: 0.7rem;
+  color: var(--k-text-muted);
+}
+
+.k-profile-card:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.k-profile-card.active {
+  background: var(--k-amber-soft);
+  border-color: var(--k-amber);
+}
+
+.k-profile-card.active strong,
+.k-profile-card.active span {
+  color: var(--k-amber);
+}
+
+.k-vd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.k-vd-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--k-text-secondary);
+}
+
+.k-vd-label strong {
+  color: var(--k-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-vd-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.k-vd-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.k-vd-chips button {
+  border: 1px solid var(--k-border);
+  background: var(--k-surface);
+  color: var(--k-text-secondary);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.k-vd-chips button.active {
+  background: var(--k-amber);
+  border-color: var(--k-amber);
+  color: #101113;
+}
+
+.k-vd-cal-box {
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.k-vd-range-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  color: var(--k-text);
+}
+
+.k-vd-rec-card {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 179, 67, 0.08);
+  border: 1px solid var(--k-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.k-vd-rec-card p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--k-text);
+  line-height: 1.4;
 }

@@ -4,13 +4,14 @@
 //! hacia Remote Companion se intercambian mediante operaciones atómicas lock-free.
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::dsp::feedback_guard::FeedbackGuard;
 use crate::dsp::loopback::{LoopbackCalibrator, LoopbackMeasurement, CAPTURE_LEN};
 use crate::dsp::playback::{LockFreeSongMailbox, SongAudioData};
 use crate::dsp::psola::{KantokPsolaEngine, PitchConfig, PitchMode, ScaleId};
+use crate::dsp::transpose::StereoMusicTransposer;
 use crate::dsp::vocal_match::{VocalMatchConfig, VocalMatchDsp};
 
 const COMPANION_RING_CAP: usize = 32768; // ~341 ms estéreo intercalado (voz_proc, inst_mono)
@@ -94,8 +95,11 @@ pub enum NativePreset {
     Natural = 0,
     Studio = 1,
     Live = 2,
-    Intensa = 3,
+    HardTune = 3,
     SmartVoice = 4,
+    Rock = 5,
+    DeepVoice = 6,
+    BrightVoice = 7,
 }
 
 impl NativePreset {
@@ -104,7 +108,10 @@ impl NativePreset {
             "natural" => Self::Natural,
             "studio" | "rock_studio" => Self::Studio,
             "live" => Self::Live,
-            "intensa" | "intense" => Self::Intensa,
+            "hard_tune" | "hardtune" | "intensa" | "intense" => Self::HardTune,
+            "rock" => Self::Rock,
+            "deep_voice" | "deepvoice" | "deep" => Self::DeepVoice,
+            "bright_voice" | "brightvoice" | "bright" => Self::BrightVoice,
             "smart_voice" | "smartvoice" | "smart" => Self::SmartVoice,
             _ => Self::SmartVoice,
         }
@@ -115,7 +122,10 @@ impl NativePreset {
             0 => Self::Natural,
             1 => Self::Studio,
             2 => Self::Live,
-            3 => Self::Intensa,
+            3 => Self::HardTune,
+            5 => Self::Rock,
+            6 => Self::DeepVoice,
+            7 => Self::BrightVoice,
             _ => Self::SmartVoice,
         }
     }
@@ -125,8 +135,11 @@ impl NativePreset {
             Self::Natural => "natural",
             Self::Studio => "studio",
             Self::Live => "live",
-            Self::Intensa => "intensa",
+            Self::HardTune => "hard_tune",
             Self::SmartVoice => "smart_voice",
+            Self::Rock => "rock",
+            Self::DeepVoice => "deep_voice",
+            Self::BrightVoice => "bright_voice",
         }
     }
 
@@ -142,24 +155,73 @@ impl NativePreset {
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 78.0,        // Calibrado 75–80%: corrección audible y musical
-                retune_speed_ms: 32.0,  // Calibrado 25–40 ms: respuesta firme sin robotizar
-                naturalness: 44.0,      // Preservación moderada de vibrato
+                intensity: 78.0,
+                retune_speed_ms: 32.0,
+                naturalness: 44.0,
                 octave_adapt: true,
                 formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 0.0,
                 noise_gate_db: -50.0,
-                live_mode: true,        // Baja latencia (640 smp = 13.33 ms @ 48 kHz)
+                live_mode: true,
             },
             Self::Natural => PitchConfig {
                 enabled: true,
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 52.0,
-                retune_speed_ms: 75.0,
-                naturalness: 70.0,
+                intensity: 48.0,
+                retune_speed_ms: 95.0,
+                naturalness: 78.0,
                 octave_adapt: true,
                 formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 0.0,
+                noise_gate_db: -50.0,
+                live_mode: true,
+            },
+            Self::Rock => PitchConfig {
+                enabled: true,
+                mode: PitchMode::Melody,
+                key_semitone,
+                scale,
+                intensity: 74.0,
+                retune_speed_ms: 38.0,
+                naturalness: 48.0,
+                octave_adapt: true,
+                formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: -0.5,
+                noise_gate_db: -50.0,
+                live_mode: true,
+            },
+            Self::DeepVoice => PitchConfig {
+                enabled: true,
+                mode: PitchMode::Melody,
+                key_semitone,
+                scale,
+                intensity: 76.0,
+                retune_speed_ms: 36.0,
+                naturalness: 46.0,
+                octave_adapt: true,
+                formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: -3.2,
+                noise_gate_db: -50.0,
+                live_mode: true,
+            },
+            Self::BrightVoice => PitchConfig {
+                enabled: true,
+                mode: PitchMode::Melody,
+                key_semitone,
+                scale,
+                intensity: 78.0,
+                retune_speed_ms: 30.0,
+                naturalness: 42.0,
+                octave_adapt: true,
+                formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 2.4,
                 noise_gate_db: -50.0,
                 live_mode: true,
             },
@@ -168,37 +230,43 @@ impl NativePreset {
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 78.0,
-                retune_speed_ms: 35.0,
-                naturalness: 46.0,
+                intensity: 82.0,
+                retune_speed_ms: 40.0,
+                naturalness: 50.0,
                 octave_adapt: true,
                 formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 0.0,
                 noise_gate_db: -50.0,
-                live_mode: false,
+                live_mode: true,
+            },
+            Self::HardTune => PitchConfig {
+                enabled: true,
+                mode: PitchMode::Melody,
+                key_semitone,
+                scale,
+                intensity: 100.0,
+                retune_speed_ms: 12.0,
+                naturalness: 6.0,
+                octave_adapt: true,
+                formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 0.0,
+                noise_gate_db: -50.0,
+                live_mode: true,
             },
             Self::Live => PitchConfig {
                 enabled: true,
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 76.0,
-                retune_speed_ms: 30.0,
-                naturalness: 48.0,
+                intensity: 70.0,
+                retune_speed_ms: 34.0,
+                naturalness: 55.0,
                 octave_adapt: true,
                 formant_preserve: true,
-                noise_gate_db: -50.0,
-                live_mode: true,
-            },
-            Self::Intensa => PitchConfig {
-                enabled: true,
-                mode: PitchMode::Melody,
-                key_semitone,
-                scale,
-                intensity: 100.0,
-                retune_speed_ms: 16.0,
-                naturalness: 12.0,
-                octave_adapt: true,
-                formant_preserve: true,
+                voice_pitch_shift_semitones: 0.0,
+                formant_shift_semitones: 0.0,
                 noise_gate_db: -50.0,
                 live_mode: true,
             },
@@ -212,34 +280,87 @@ impl NativePreset {
                 intensity: 80.0,
                 compression_amount: 55.0,
                 reverb_amount: 24.0,
+                saturation_amount: 18.0,
+                doubler_amount: 12.0,
+                depth: 5.0,
+                brightness: 10.0,
                 live_mode: true,
             },
             Self::Natural => VocalMatchConfig {
                 enabled: true,
-                intensity: 50.0,
-                compression_amount: 38.0,
-                reverb_amount: 18.0,
+                intensity: 45.0,
+                compression_amount: 30.0,
+                reverb_amount: 16.0,
+                saturation_amount: 0.0,
+                doubler_amount: 0.0,
+                depth: 0.0,
+                brightness: 5.0,
+                live_mode: true,
+            },
+            Self::Rock => VocalMatchConfig {
+                enabled: true,
+                intensity: 85.0,
+                compression_amount: 72.0,
+                reverb_amount: 26.0,
+                saturation_amount: 48.0,
+                doubler_amount: 28.0,
+                depth: 22.0,
+                brightness: 30.0,
+                live_mode: true,
+            },
+            Self::DeepVoice => VocalMatchConfig {
+                enabled: true,
+                intensity: 65.0,
+                compression_amount: 62.0,
+                reverb_amount: 22.0,
+                saturation_amount: 28.0,
+                doubler_amount: 18.0,
+                depth: 65.0,
+                brightness: -20.0,
+                live_mode: true,
+            },
+            Self::BrightVoice => VocalMatchConfig {
+                enabled: true,
+                intensity: 70.0,
+                compression_amount: 58.0,
+                reverb_amount: 28.0,
+                saturation_amount: 15.0,
+                doubler_amount: 24.0,
+                depth: -22.0,
+                brightness: 68.0,
                 live_mode: true,
             },
             Self::Studio => VocalMatchConfig {
                 enabled: true,
-                intensity: 82.0,
-                compression_amount: 62.0,
-                reverb_amount: 28.0,
-                live_mode: false,
+                intensity: 88.0,
+                compression_amount: 68.0,
+                reverb_amount: 32.0,
+                saturation_amount: 24.0,
+                doubler_amount: 32.0,
+                depth: 12.0,
+                brightness: 22.0,
+                live_mode: true,
+            },
+            Self::HardTune => VocalMatchConfig {
+                enabled: true,
+                intensity: 75.0,
+                compression_amount: 78.0,
+                reverb_amount: 26.0,
+                saturation_amount: 22.0,
+                doubler_amount: 38.0,
+                depth: 10.0,
+                brightness: 35.0,
+                live_mode: true,
             },
             Self::Live => VocalMatchConfig {
                 enabled: true,
-                intensity: 72.0,
-                compression_amount: 45.0,
-                reverb_amount: 16.0,
-                live_mode: true,
-            },
-            Self::Intensa => VocalMatchConfig {
-                enabled: true,
-                intensity: 88.0,
-                compression_amount: 65.0,
-                reverb_amount: 26.0,
+                intensity: 65.0,
+                compression_amount: 48.0,
+                reverb_amount: 8.0,
+                saturation_amount: 12.0,
+                doubler_amount: 0.0,
+                depth: 8.0,
+                brightness: 18.0,
                 live_mode: true,
             },
         }
@@ -267,6 +388,19 @@ pub struct SharedEngineState {
     pub mic_volume_bits: AtomicU32,
     pub music_volume_bits: AtomicU32,
     pub guide_volume_bits: AtomicU32,
+    pub song_transpose_semitones: AtomicI32,
+    pub voice_pitch_shift_bits: AtomicU32,
+    pub formant_shift_bits: AtomicU32,
+    pub pitch_intensity_bits: AtomicU32,
+    pub retune_speed_ms_bits: AtomicU32,
+    pub naturalness_bits: AtomicU32,
+    pub depth_bits: AtomicU32,
+    pub brightness_bits: AtomicU32,
+    pub reverb_amount_bits: AtomicU32,
+    pub compression_amount_bits: AtomicU32,
+    pub saturation_amount_bits: AtomicU32,
+    pub doubler_amount_bits: AtomicU32,
+    pub voice_params_dirty: AtomicBool,
     pub seek_pending: AtomicBool,
     pub seek_target_frame: AtomicU64,
     pub calibrate_request: AtomicBool,
@@ -295,6 +429,7 @@ pub struct SharedEngineState {
     pub limiter_reduction_db_bits: AtomicU32,
     pub algo_latency_ms_bits: AtomicU32,
     pub voiced: AtomicBool,
+    pub input_freq_hz_bits: AtomicU32,
     pub applied_cents_bits: AtomicU32,
 
     // Canales lock-free
@@ -336,6 +471,19 @@ impl SharedEngineState {
             mic_volume_bits: AtomicU32::new(pack_f32(0.85)),
             music_volume_bits: AtomicU32::new(pack_f32(0.65)),
             guide_volume_bits: AtomicU32::new(pack_f32(0.60)),
+            song_transpose_semitones: AtomicI32::new(0),
+            voice_pitch_shift_bits: AtomicU32::new(pack_f32(0.0)),
+            formant_shift_bits: AtomicU32::new(pack_f32(0.0)),
+            pitch_intensity_bits: AtomicU32::new(pack_f32(78.0)),
+            retune_speed_ms_bits: AtomicU32::new(pack_f32(32.0)),
+            naturalness_bits: AtomicU32::new(pack_f32(44.0)),
+            depth_bits: AtomicU32::new(pack_f32(5.0)),
+            brightness_bits: AtomicU32::new(pack_f32(10.0)),
+            reverb_amount_bits: AtomicU32::new(pack_f32(24.0)),
+            compression_amount_bits: AtomicU32::new(pack_f32(55.0)),
+            saturation_amount_bits: AtomicU32::new(pack_f32(18.0)),
+            doubler_amount_bits: AtomicU32::new(pack_f32(12.0)),
+            voice_params_dirty: AtomicBool::new(false),
             seek_pending: AtomicBool::new(false),
             seek_target_frame: AtomicU64::new(0),
             calibrate_request: AtomicBool::new(false),
@@ -360,6 +508,7 @@ impl SharedEngineState {
             limiter_reduction_db_bits: AtomicU32::new(pack_f32(0.0)),
             algo_latency_ms_bits: AtomicU32::new(pack_f32(13.33)),
             voiced: AtomicBool::new(false),
+            input_freq_hz_bits: AtomicU32::new(pack_f32(0.0)),
             applied_cents_bits: AtomicU32::new(pack_f32(0.0)),
             song_mailbox: LockFreeSongMailbox::new(),
             companion_tap: CompanionTapRing::new(),
@@ -383,17 +532,49 @@ impl SharedEngineState {
     }
 }
 
+impl SharedEngineState {
+    pub fn apply_preset_atomics(&self, preset: NativePreset) {
+        let pc = preset.pitch_config(4, false);
+        let vc = preset.vocal_match_config();
+        self.preset_id.store(preset as u32, Ordering::Release);
+        self.voice_pitch_shift_bits
+            .store(pack_f32(pc.voice_pitch_shift_semitones), Ordering::Relaxed);
+        self.formant_shift_bits
+            .store(pack_f32(pc.formant_shift_semitones), Ordering::Relaxed);
+        self.pitch_intensity_bits
+            .store(pack_f32(pc.intensity), Ordering::Relaxed);
+        self.retune_speed_ms_bits
+            .store(pack_f32(pc.retune_speed_ms), Ordering::Relaxed);
+        self.naturalness_bits
+            .store(pack_f32(pc.naturalness), Ordering::Relaxed);
+        self.depth_bits.store(pack_f32(vc.depth), Ordering::Relaxed);
+        self.brightness_bits
+            .store(pack_f32(vc.brightness), Ordering::Relaxed);
+        self.reverb_amount_bits
+            .store(pack_f32(vc.reverb_amount), Ordering::Relaxed);
+        self.compression_amount_bits
+            .store(pack_f32(vc.compression_amount), Ordering::Relaxed);
+        self.saturation_amount_bits
+            .store(pack_f32(vc.saturation_amount), Ordering::Relaxed);
+        self.doubler_amount_bits
+            .store(pack_f32(vc.doubler_amount), Ordering::Relaxed);
+        self.voice_params_dirty.store(true, Ordering::Release);
+    }
+}
+
 pub struct RealtimeAudioProcessor {
     state: Arc<SharedEngineState>,
     sample_rate: u32,
     psola: KantokPsolaEngine,
     vocal_match: VocalMatchDsp,
+    music_transposer: StereoMusicTransposer,
     feedback_guard: FeedbackGuard,
     loopback: LoopbackCalibrator,
 
     current_song: *mut SongAudioData,
     playhead: u64,
     active_preset: NativePreset,
+    active_transpose: i32,
     key_semitone: i32,
     is_major: bool,
 
@@ -422,11 +603,13 @@ impl RealtimeAudioProcessor {
             sample_rate,
             psola,
             vocal_match,
+            music_transposer: StereoMusicTransposer::new(),
             feedback_guard: FeedbackGuard::new(sr_f),
             loopback: LoopbackCalibrator::new(sr_f),
             current_song: std::ptr::null_mut(),
             playhead: 0,
             active_preset: preset,
+            active_transpose: 0,
             key_semitone: 4,
             is_major: false,
             mic_mono_buf: [0.0; 2048],
@@ -443,6 +626,49 @@ impl RealtimeAudioProcessor {
         self.loopback.analyze(self.sample_rate)
     }
 
+    fn sync_dsp_from_atomics(&mut self) {
+        let tr = self
+            .state
+            .song_transpose_semitones
+            .load(Ordering::Relaxed)
+            .clamp(-12, 12);
+        if tr != self.active_transpose {
+            self.active_transpose = tr;
+            self.music_transposer.set_semitones(tr);
+        }
+        let eff_key = (self.key_semitone + tr).rem_euclid(12);
+        let mut pc = self.active_preset.pitch_config(eff_key, self.is_major);
+        pc.voice_pitch_shift_semitones =
+            unpack_f32(self.state.voice_pitch_shift_bits.load(Ordering::Relaxed)).clamp(-12.0, 12.0);
+        pc.formant_shift_semitones =
+            unpack_f32(self.state.formant_shift_bits.load(Ordering::Relaxed)).clamp(-6.0, 6.0);
+        pc.intensity =
+            unpack_f32(self.state.pitch_intensity_bits.load(Ordering::Relaxed)).clamp(0.0, 100.0);
+        pc.retune_speed_ms =
+            unpack_f32(self.state.retune_speed_ms_bits.load(Ordering::Relaxed)).clamp(10.0, 200.0);
+        pc.naturalness =
+            unpack_f32(self.state.naturalness_bits.load(Ordering::Relaxed)).clamp(0.0, 100.0);
+        self.psola.update_config(pc);
+
+        let mut vc = self.active_preset.vocal_match_config();
+        vc.depth = unpack_f32(self.state.depth_bits.load(Ordering::Relaxed)).clamp(-100.0, 100.0);
+        vc.brightness =
+            unpack_f32(self.state.brightness_bits.load(Ordering::Relaxed)).clamp(-100.0, 100.0);
+        vc.reverb_amount =
+            unpack_f32(self.state.reverb_amount_bits.load(Ordering::Relaxed)).clamp(0.0, 100.0);
+        vc.compression_amount = unpack_f32(
+            self.state.compression_amount_bits.load(Ordering::Relaxed),
+        )
+        .clamp(0.0, 100.0);
+        vc.saturation_amount = unpack_f32(
+            self.state.saturation_amount_bits.load(Ordering::Relaxed),
+        )
+        .clamp(0.0, 100.0);
+        vc.doubler_amount =
+            unpack_f32(self.state.doubler_amount_bits.load(Ordering::Relaxed)).clamp(0.0, 100.0);
+        self.vocal_match.update_config(vc);
+    }
+
     /// Callback de tiempo real puro: CERO heap allocations, CERO mutex, CERO I/O de disco.
     pub fn process_rt(&mut self, mic_in: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         let t_start = std::time::Instant::now();
@@ -451,20 +677,19 @@ impl RealtimeAudioProcessor {
             return;
         }
 
+        let mut need_sync = false;
         if self.state.song_mailbox.take_pending_rt(&mut self.current_song) {
             self.playhead = 0;
+            self.music_transposer.reset();
             if !self.current_song.is_null() {
                 let song = unsafe { &*self.current_song };
                 self.key_semitone = song.key_semitone;
                 self.is_major = song.is_major;
                 self.vocal_match.set_targets(song.vocal_match_targets);
-                self.psola.update_config(
-                    self.active_preset
-                        .pitch_config(self.key_semitone, self.is_major),
-                );
                 self.state
                     .total_frames
                     .store(song.total_frames, Ordering::Relaxed);
+                need_sync = true;
             } else {
                 self.state.total_frames.store(0, Ordering::Relaxed);
             }
@@ -473,9 +698,19 @@ impl RealtimeAudioProcessor {
         let req_preset = NativePreset::from_u32(self.state.preset_id.load(Ordering::Relaxed));
         if req_preset != self.active_preset {
             self.active_preset = req_preset;
-            self.psola
-                .update_config(req_preset.pitch_config(self.key_semitone, self.is_major));
-            self.vocal_match.update_config(req_preset.vocal_match_config());
+            need_sync = true;
+        }
+
+        let req_tr = self
+            .state
+            .song_transpose_semitones
+            .load(Ordering::Relaxed)
+            .clamp(-12, 12);
+        if req_tr != self.active_transpose || self.state.voice_params_dirty.swap(false, Ordering::AcqRel) {
+            need_sync = true;
+        }
+        if need_sync {
+            self.sync_dsp_from_atomics();
         }
 
         if self.state.reset_feedback_mute.swap(false, Ordering::AcqRel) {
@@ -539,7 +774,9 @@ impl RealtimeAudioProcessor {
         if !self.current_song.is_null() && playing {
             let song = unsafe { &*self.current_song };
             if let Some((midi, conf)) = song.find_melody_at(self.playhead) {
-                self.psola.set_melody_hint(Some(midi), conf);
+                // Transponer la melodía de referencia coherentemente con la tonalidad de la canción
+                self.psola
+                    .set_melody_hint(Some(midi + self.active_transpose as f32), conf);
             } else {
                 self.psola.set_melody_hint(None, 0.0);
             }
@@ -603,6 +840,10 @@ impl RealtimeAudioProcessor {
                             }
                         }
                     }
+                    // Transposición musical en tiempo real manteniendo tempo, duración y letras 1:1
+                    let (tr_l, tr_r) = self.music_transposer.process_stereo(inst_l, inst_r);
+                    inst_l = tr_l;
+                    inst_r = tr_r;
                     self.playhead += 1;
                 } else {
                     self.state.playing.store(false, Ordering::Relaxed);
@@ -628,6 +869,9 @@ impl RealtimeAudioProcessor {
         self.state.playhead_frame.store(self.playhead, Ordering::Relaxed);
         let tel = self.psola.telemetry();
         self.state.voiced.store(tel.voiced, Ordering::Relaxed);
+        self.state
+            .input_freq_hz_bits
+            .store(pack_f32(tel.input_freq_hz), Ordering::Relaxed);
         self.state
             .applied_cents_bits
             .store(pack_f32(tel.applied_cents), Ordering::Relaxed);

@@ -111,6 +111,18 @@ export class VocalMatchChain {
   private readonly delayTone: BiquadFilterNode;
   private readonly delayFeedback: GainNode;
 
+  // Doblador vocal paralelo (micro-retardo modulado 17.5 ms ± 3.2 ms, 0.00 ms sobre voz seca)
+  private readonly doublerSend: GainNode;
+  private readonly doublerDelay: DelayNode;
+  private readonly doublerLfo: OscillatorNode;
+  private readonly doublerLfoDepth: GainNode;
+
+  // Saturación armónica cero-latencia para rama Live / Smart Voice
+  private readonly liveSatDry: GainNode;
+  private readonly liveSatWet: GainNode;
+  private readonly liveSatShaper: WaveShaperNode;
+  private readonly livePreSum: GainNode;
+
   // Limitador de salida de la cadena vocal (estándar con lookahead + rama Live 0 ms)
   private readonly outLimiter: DynamicsCompressorNode;
   private readonly stdOutGain: GainNode;
@@ -203,6 +215,31 @@ export class VocalMatchChain {
     this.delayFeedback = ctx.createGain();
     this.delayFeedback.gain.value = 0.15;
 
+    // Doblador vocal paralelo de estudio (0.00 ms sobre voz seca)
+    this.doublerSend = ctx.createGain();
+    this.doublerSend.gain.value = 0;
+    this.doublerDelay = ctx.createDelay(0.1);
+    this.doublerDelay.delayTime.value = 0.0175;
+    this.doublerLfo = ctx.createOscillator();
+    this.doublerLfo.type = 'sine';
+    this.doublerLfo.frequency.value = 0.85;
+    this.doublerLfoDepth = ctx.createGain();
+    this.doublerLfoDepth.gain.value = 0.0032;
+    this.doublerLfo.connect(this.doublerLfoDepth);
+    this.doublerLfoDepth.connect(this.doublerDelay.delayTime);
+    this.doublerLfo.start();
+
+    // Saturación armónica cero-latencia para rama Live / Smart Voice
+    this.liveSatDry = ctx.createGain();
+    this.liveSatDry.gain.value = 1;
+    this.liveSatWet = ctx.createGain();
+    this.liveSatWet.gain.value = 0;
+    this.liveSatShaper = ctx.createWaveShaper();
+    this.liveSatShaper.oversample = 'none';
+    this.liveSatShaper.curve = createSoftTubeCurve(0.24);
+    this.livePreSum = ctx.createGain();
+    this.livePreSum.gain.value = 1;
+
     // Limitador de salida estándar (6 ms lookahead en Blink) + rama Live de 0.00 ms
     this.outLimiter = ctx.createDynamicsCompressor();
     this.outLimiter.threshold.value = -3;
@@ -262,9 +299,19 @@ export class VocalMatchChain {
     this.stdOutGain.connect(this.output);
 
     // Rama B (Modo Live / Smart Voice ultrabaja latencia):
-    // Dry 0.00 ms: HPF + EQ 4 bandas + De-Esser -> nivelación suave + Soft-Limiter 0 ms -> Salida
-    // Wet paralelo: reverberación adaptada al tema (0.00 ms sobre la voz seca) -> Soft-Limiter 0 ms
-    this.deEsserFilter.connect(this.liveLevelDrive);
+    // Dry 0.00 ms: HPF + EQ 4 bandas + De-Esser -> Saturación armónica 0 ms + Doblador paralelo + Reverb paralela -> Soft-Limiter 0 ms
+    this.deEsserFilter.connect(this.liveSatDry);
+    this.deEsserFilter.connect(this.liveSatShaper);
+    this.liveSatShaper.connect(this.liveSatWet);
+    this.liveSatDry.connect(this.livePreSum);
+    this.liveSatWet.connect(this.livePreSum);
+
+    this.deEsserFilter.connect(this.doublerSend);
+    this.doublerSend.connect(this.doublerDelay);
+    this.doublerDelay.connect(this.livePreSum);
+    this.doublerDelay.connect(this.outLimiter);
+
+    this.livePreSum.connect(this.liveLevelDrive);
     this.liveLevelDrive.connect(this.liveSoftLimiter);
     this.reverbTone.connect(this.liveSoftLimiter);
     this.liveSoftLimiter.connect(this.liveOutGain);
@@ -297,12 +344,31 @@ export class VocalMatchChain {
       ? Math.max(0, Math.min(1, this.fxConfig.vocalMatchIntensity / 100))
       : 0;
 
-    // 1. EQ paramétrica escalada por vocalMatchIntensity (0% = plana 0 dB)
+    // 1. EQ paramétrica escalada por vocalMatchIntensity + controles de Profundidad y Brillo del Voice Designer
+    const depthDb = (Math.max(-100, Math.min(100, this.fxConfig.depth ?? 0)) / 100) * 5.5;
+    const brightDb = (Math.max(-100, Math.min(100, this.fxConfig.brightness ?? 0)) / 100) * 5.0;
+
     this.highPass.frequency.setTargetAtTime(matchAmt > 0 ? t.highPassHz : 75, now, 0.02);
-    this.eqWarmth.gain.setTargetAtTime(t.warmthGainDb * matchAmt, now, 0.025);
-    this.eqLowMid.gain.setTargetAtTime(t.lowMidGainDb * matchAmt, now, 0.025);
-    this.eqPresence.gain.setTargetAtTime(t.presenceGainDb * matchAmt, now, 0.025);
-    this.eqAir.gain.setTargetAtTime(t.airGainDb * matchAmt, now, 0.025);
+    this.eqWarmth.gain.setTargetAtTime(
+      Math.max(-7.5, Math.min(8.0, t.warmthGainDb * matchAmt + depthDb)),
+      now,
+      0.025
+    );
+    this.eqLowMid.gain.setTargetAtTime(
+      Math.max(-5.5, Math.min(5.5, t.lowMidGainDb * matchAmt + depthDb * 0.25)),
+      now,
+      0.025
+    );
+    this.eqPresence.gain.setTargetAtTime(
+      Math.max(-6.5, Math.min(7.5, t.presenceGainDb * matchAmt + brightDb * 0.85)),
+      now,
+      0.025
+    );
+    this.eqAir.gain.setTargetAtTime(
+      Math.max(-6.5, Math.min(7.5, t.airGainDb * matchAmt + brightDb * 0.9)),
+      now,
+      0.025
+    );
 
     // 2. Compresión (control directo de usuario + contribución del perfil Vocal Match)
     const compCtrl = Math.max(0, Math.min(1, this.fxConfig.compressionAmount / 100));
@@ -312,10 +378,17 @@ export class VocalMatchChain {
     this.compressor.threshold.setTargetAtTime(compThresh, now, 0.025);
     this.compressor.ratio.setTargetAtTime(Math.min(10, compRatio), now, 0.025);
 
-    // 3. Saturación armónica moderada (solo cuando Vocal Match está activo)
-    const satMix = matchAmt * Math.min(0.32, t.saturationDrive * 1.1);
-    this.satDryGain.gain.setTargetAtTime(1 - satMix * 0.5, now, 0.025);
+    // 3. Saturación armónica moderada (Vocal Match + slider Voice Designer, en Studio y Live/Smart Voice)
+    const satCtrl = Math.max(0, Math.min(1, (this.fxConfig.saturationAmount ?? 0) / 100));
+    const satMix = Math.min(0.42, matchAmt * t.saturationDrive * 0.7 + satCtrl * 0.36);
+    this.satDryGain.gain.setTargetAtTime(1 - satMix * 0.45, now, 0.025);
     this.satWetGain.gain.setTargetAtTime(satMix, now, 0.025);
+    this.liveSatDry.gain.setTargetAtTime(1 - satMix * 0.45, now, 0.025);
+    this.liveSatWet.gain.setTargetAtTime(satMix, now, 0.025);
+
+    // 3b. Doblador vocal paralelo (0..100%)
+    const dblCtrl = Math.max(0, Math.min(1, (this.fxConfig.doublerAmount ?? 0) / 100));
+    this.doublerSend.gain.setTargetAtTime(dblCtrl * 0.36, now, 0.025);
 
     // 4. Reverberación (slider usuario 0..100% modulado por perfil; en Live/Smart Voice acotada apta para altavoces)
     const isLive = Boolean(this.fxConfig.liveMode);
@@ -369,6 +442,7 @@ export class VocalMatchChain {
 
   public dispose(): void {
     try {
+      this.doublerLfo.stop();
       this.input.disconnect();
       this.output.disconnect();
       this.delayFeedback.disconnect();

@@ -102,6 +102,9 @@ export interface KantokTranslations {
   audioEngineWeb: string;
   audioEngineNative: string;
   audioEngineFallbackNotice: string;
+  myVoiceBtn: string;
+  songKeyLabel: string;
+  suggestedKeyBtn: string;
 }
 
 export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
@@ -218,6 +221,9 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     audioEngineWeb: 'Web',
     audioEngineNative: 'Native',
     audioEngineFallbackNotice: 'Motor nativo desconectado: cambiando con seguridad al motor Web.',
+    myVoiceBtn: 'Mi voz',
+    songKeyLabel: 'Tono',
+    suggestedKeyBtn: 'Sugerido',
   },
   en: {
     tagline: 'Any song. Your voice.',
@@ -331,6 +337,9 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     audioEngineWeb: 'Web',
     audioEngineNative: 'Native',
     audioEngineFallbackNotice: 'Native engine disconnected: safely switched back to Web engine.',
+    myVoiceBtn: 'My voice',
+    songKeyLabel: 'Key',
+    suggestedKeyBtn: 'Suggested',
   },
   pt: {
     tagline: 'Any song. Your voice.',
@@ -444,6 +453,9 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     audioEngineWeb: 'Web',
     audioEngineNative: 'Native',
     audioEngineFallbackNotice: 'Motor nativo desconectado: alternando com segurança para o motor Web.',
+    myVoiceBtn: 'Minha voz',
+    songKeyLabel: 'Tom',
+    suggestedKeyBtn: 'Sugerido',
   },
 };
 

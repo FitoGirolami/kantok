@@ -97,6 +97,8 @@ export class KantokPitchCorrector {
       naturalness: 60,
       octaveAdapt: true,
       formantPreserve: true,
+      voicePitchShiftSemitones: 0,
+      formantShiftSemitones: 0,
       noiseGateDb: -48,
       latencyCompensationMs: 0,
       liveMode: false,
@@ -146,8 +148,16 @@ export class KantokPitchCorrector {
     this.melodyHint = { midiNote, confidence };
   }
 
+  private hasActiveTransform(): boolean {
+    return (
+      (this.config.enabled && this.config.intensity > 0.001) ||
+      Math.abs(this.config.voicePitchShiftSemitones ?? 0) > 0.05 ||
+      Math.abs(this.config.formantShiftSemitones ?? 0) > 0.05
+    );
+  }
+
   public getTelemetry(): KantokPitchTelemetry {
-    const bypassActive = !this.config.enabled || this.config.intensity <= 0.001;
+    const bypassActive = !this.hasActiveTransform();
     return {
       inputFreqHz: this.currentFreqHz,
       targetFreqHz: this.targetFreqHz,
@@ -282,19 +292,20 @@ export class KantokPitchCorrector {
       effectiveDelta -= Math.sign(effectiveDelta) * deadZoneSemitones;
     }
 
-    const intensityFactor = Math.max(0, Math.min(1, this.config.intensity / 100));
-    const desiredShiftSemitones = effectiveDelta * intensityFactor;
-    const desiredRatio = Math.max(
-      0.55,
-      Math.min(1.85, Math.pow(2, desiredShiftSemitones / 12))
-    );
+    const intensityFactor = this.config.enabled
+      ? Math.max(0, Math.min(1, this.config.intensity / 100))
+      : 0;
+    const correctionShift = effectiveDelta * intensityFactor;
+    const voiceShift = Math.max(-12, Math.min(12, this.config.voicePitchShiftSemitones ?? 0));
+    const totalShift = correctionShift + voiceShift;
+    const desiredRatio = Math.max(0.45, Math.min(2.25, Math.pow(2, totalShift / 12)));
 
     // Velocidad de corrección (retuneSpeedMs: 10 ms rápido -> 200 ms suave)
     const tauSec = Math.max(0.006, this.config.retuneSpeedMs / 1000);
     const speedAlpha = 1 - Math.exp(-hopSec / tauSec);
     this.smoothedRatio += (desiredRatio - this.smoothedRatio) * speedAlpha;
 
-    this.targetFreqHz = midiToFrequency(targetMidi);
+    this.targetFreqHz = midiToFrequency(targetMidi + voiceShift);
     this.appliedCents = 1200 * Math.log2(this.smoothedRatio);
   }
 
@@ -336,8 +347,11 @@ export class KantokPitchCorrector {
     this.lastEpochPos = exactEpoch;
 
     const outCenter = outWriteBase + this.outCenter;
+    const readStep = this.config.formantPreserve
+      ? Math.max(0.68, Math.min(1.48, Math.pow(2, (this.config.formantShiftSemitones ?? 0) / 12)))
+      : this.smoothedRatio;
 
-    if (this.config.formantPreserve) {
+    if (Math.abs(readStep - 1.0) < 1e-4) {
       // TD-PSOLA sub-muestra: preserva formantes manteniendo el paso temporal 1:1 dentro del grano
       for (let k = -halfW; k <= halfW; k++) {
         const w = 0.5 * (1 + Math.cos((Math.PI * k) / halfW));
@@ -352,11 +366,10 @@ export class KantokPitchCorrector {
         this.normBuf[oIdx] += w;
       }
     } else {
-      // OLA con remuestreo interno (desplaza formantes — para comparación A/B experimental)
-      const r = this.smoothedRatio;
+      // Desplazamiento independiente de formantes (o resampling cuando formantPreserve=false)
       for (let k = -halfW; k <= halfW; k++) {
         const w = 0.5 * (1 + Math.cos((Math.PI * k) / halfW));
-        const srcPos = exactEpoch + (k + fracOffset) * r;
+        const srcPos = exactEpoch + (k + fracOffset) * readStep;
         const i0 = Math.floor(srcPos);
         const f = srcPos - i0;
         const s0 = this.inBuf[i0 & BUF_MASK];
@@ -371,7 +384,7 @@ export class KantokPitchCorrector {
 
   public processBlock(input: Float32Array, output: Float32Array): void {
     const len = input.length;
-    const isEffectActive = this.config.enabled && this.config.intensity > 0.001;
+    const isEffectActive = this.hasActiveTransform();
     const targetActiveMix = isEffectActive ? 1.0 : 0.0;
     const rampStep = 1 / (this.sampleRate * 0.008); // rampa 8 ms anti-clic
 
@@ -412,7 +425,8 @@ export class KantokPitchCorrector {
       const wantPsola =
         isEffectActive &&
         this.currentFreqHz !== null &&
-        Math.abs(this.smoothedRatio - 1.0) > 0.002;
+        (Math.abs(this.smoothedRatio - 1.0) > 0.001 ||
+          Math.abs(this.config.formantShiftSemitones ?? 0) > 0.05);
       const targetWet = wantPsola ? 1.0 : 0.0;
       if (this.wetMix < targetWet) this.wetMix = Math.min(targetWet, this.wetMix + rampStep);
       else if (this.wetMix > targetWet) this.wetMix = Math.max(targetWet, this.wetMix - rampStep);

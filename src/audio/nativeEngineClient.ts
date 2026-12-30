@@ -7,6 +7,9 @@
  */
 
 import { getStoredEngineToken } from '../rockvox/localEngineClient';
+import type { VoiceProfileId } from '../types/kantokVoice';
+
+export type NativePresetParam = VoiceProfileId | 'intensa';
 
 export const DEFAULT_NATIVE_ENGINE_URL = 'http://127.0.0.1:47893';
 
@@ -57,7 +60,10 @@ export interface NativeEngineStatus {
   micEnabled: boolean;
   guideVocalEnabled: boolean;
   panicMute: boolean;
-  preset: 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
+  preset: NativePresetParam;
+  songTransposeSemitones?: number;
+  voicePitchShiftSemitones?: number;
+  formantShiftSemitones?: number;
   micVolume: number;
   musicVolume: number;
   callbackCpuPct: number;
@@ -65,6 +71,7 @@ export interface NativeEngineStatus {
   xrunCount: number;
   callbacksTotal: number;
   voiced: boolean;
+  inputFreqHz?: number;
   appliedCents: number;
   safety: NativeSafetySnapshot;
 }
@@ -236,7 +243,7 @@ export async function sendNativeTransport(
 
 export async function sendNativeParams(
   params: {
-    preset?: 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
+    preset?: NativePresetParam;
     micEnabled?: boolean;
     micVolume?: number;
     musicVolume?: number;
@@ -244,6 +251,18 @@ export async function sendNativeParams(
     companionTapEnabled?: boolean;
     panicMute?: boolean;
     resetFeedbackMute?: boolean;
+    songTransposeSemitones?: number;
+    voicePitchShiftSemitones?: number;
+    formantShiftSemitones?: number;
+    pitchIntensity?: number;
+    retuneSpeedMs?: number;
+    naturalness?: number;
+    depth?: number;
+    brightness?: number;
+    reverbAmount?: number;
+    compressionAmount?: number;
+    saturationAmount?: number;
+    doublerAmount?: number;
   },
   baseUrl = DEFAULT_NATIVE_ENGINE_URL
 ): Promise<NativeEngineStatus | null> {

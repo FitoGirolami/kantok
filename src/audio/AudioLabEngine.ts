@@ -89,10 +89,12 @@ export class AudioLabEngine {
   private remoteMusicDest: MediaStreamAudioDestinationNode | null = null;
   private nextNativeTapTime = 0;
 
-  // Nodo AudioWorklet de pitch (rama de análisis) y KANTOK Vocal Engine (Fase II)
+  // Nodo AudioWorklet de pitch (rama de análisis), KANTOK Vocal Engine y Transpositor Musical estéreo
   private pitchWorklet: AudioWorkletNode | null = null;
   private workletSilentSink: GainNode | null = null;
   private kantokPitchWorklet: AudioWorkletNode | null = null;
+  private musicTransposerWorklet: AudioWorkletNode | null = null;
+  private songTransposeSemitones = 0;
   private vocalMatchChain: VocalMatchChain | null = null;
   private dryAbGain: GainNode | null = null;
   private processedAbGain: GainNode | null = null;
@@ -349,11 +351,37 @@ export class AudioLabEngine {
         `${import.meta.env.BASE_URL}worklets/kantok-pitch-corrector.worklet.js`,
         window.location.href
       ).toString();
+      const transposerUrl = new URL(
+        `${import.meta.env.BASE_URL}worklets/kantok-music-transposer.worklet.js`,
+        window.location.href
+      ).toString();
       await Promise.all([
         this.ctx.audioWorklet.addModule(detectorUrl),
         this.ctx.audioWorklet.addModule(correctorUrl),
+        this.ctx.audioWorklet.addModule(transposerUrl),
       ]);
       this.workletLoaded = true;
+
+      // Transpositor musical estéreo en tiempo real (−12..+12 st sin alterar tempo ni letras)
+      this.musicTransposerWorklet = new AudioWorkletNode(this.ctx, 'kantok-music-transposer', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 2,
+        outputChannelCount: [2],
+      });
+      try {
+        this.trackGain.disconnect(this.trackAnalyser);
+        this.guideVocalGain.disconnect(this.masterLimiter);
+      } catch {
+        // ignorar
+      }
+      this.trackGain.connect(this.musicTransposerWorklet);
+      this.guideVocalGain.connect(this.musicTransposerWorklet);
+      this.musicTransposerWorklet.connect(this.trackAnalyser);
+      this.musicTransposerWorklet.port.postMessage({
+        type: 'transpose',
+        semitones: this.songTransposeSemitones,
+      });
 
       this.pitchWorklet = new AudioWorkletNode(this.ctx, 'rock-voz-pitch-processor', {
         numberOfInputs: 1,
@@ -733,9 +761,19 @@ export class AudioLabEngine {
       naturalness: this.kantokPitchConfig.naturalness,
       octaveAdapt: this.kantokPitchConfig.octaveAdapt,
       formantPreserve: this.kantokPitchConfig.formantPreserve,
+      voicePitchShiftSemitones: this.kantokPitchConfig.voicePitchShiftSemitones ?? 0,
+      formantShiftSemitones: this.kantokPitchConfig.formantShiftSemitones ?? 0,
       noiseGateDb: this.kantokPitchConfig.noiseGateDb,
       liveMode: Boolean(this.kantokPitchConfig.liveMode),
     });
+  }
+
+  public setSongTransposeSemitones(semitones: number): void {
+    const clamped = Math.max(-12, Math.min(12, Math.round(semitones)));
+    this.songTransposeSemitones = clamped;
+    if (this.musicTransposerWorklet) {
+      this.musicTransposerWorklet.port.postMessage({ type: 'transpose', semitones: clamped });
+    }
   }
 
   private applyAbRouting(): void {
@@ -1456,8 +1494,12 @@ export class AudioLabEngine {
     }
     if (!this.remoteMusicDest) {
       this.remoteMusicDest = ctx.createMediaStreamDestination();
-      this.trackGain?.connect(this.remoteMusicDest);
-      this.guideVocalGain?.connect(this.remoteMusicDest);
+      if (this.musicTransposerWorklet) {
+        this.musicTransposerWorklet.connect(this.remoteMusicDest);
+      } else {
+        this.trackGain?.connect(this.remoteMusicDest);
+        this.guideVocalGain?.connect(this.remoteMusicDest);
+      }
     }
     return {
       voiceStream: this.remoteVoiceDest.stream,

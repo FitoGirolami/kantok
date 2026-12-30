@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "engine_version": "1.0.0-exp.1",
-  "generated_at_unix_s": 1798597138,
+  "generated_at_unix_s": 1798599773,
   "architecture": "Rust (cpal + Win32 WASAPI/MMCSS Pro Audio + COM IASIO v2 discovery)",
   "sample_rate_hz": 48000,
   "algorithmic_latency_live_samples": 640,
@@ -290,11 +290,11 @@
       "block_budget_us": 666.67,
       "callbacks_executed": 7500,
       "simulated_audio_seconds": 5.0,
-      "mean_callback_us": 43.4,
-      "p95_callback_us": 120.8,
-      "max_callback_us": 313.7,
-      "mean_cpu_percent": 6.51,
-      "max_cpu_percent": 47.06,
+      "mean_callback_us": 44.22,
+      "p95_callback_us": 119.4,
+      "max_callback_us": 491.8,
+      "mean_cpu_percent": 6.63,
+      "max_cpu_percent": 73.77,
       "xruns_over_budget": 0
     },
     {
@@ -303,12 +303,12 @@
       "block_budget_us": 1333.33,
       "callbacks_executed": 3750,
       "simulated_audio_seconds": 5.0,
-      "mean_callback_us": 99.99,
-      "p95_callback_us": 177.1,
-      "max_callback_us": 2328.6,
-      "mean_cpu_percent": 7.5,
-      "max_cpu_percent": 174.65,
-      "xruns_over_budget": 7
+      "mean_callback_us": 85.07,
+      "p95_callback_us": 148.8,
+      "max_callback_us": 509.8,
+      "mean_cpu_percent": 6.38,
+      "max_cpu_percent": 38.24,
+      "xruns_over_budget": 0
     },
     {
       "buffer_frames": 128,
@@ -316,11 +316,11 @@
       "block_budget_us": 2666.67,
       "callbacks_executed": 1875,
       "simulated_audio_seconds": 5.0,
-      "mean_callback_us": 180.33,
-      "p95_callback_us": 211.4,
-      "max_callback_us": 2185.6,
-      "mean_cpu_percent": 6.76,
-      "max_cpu_percent": 81.96,
+      "mean_callback_us": 167.31,
+      "p95_callback_us": 203.6,
+      "max_callback_us": 456.5,
+      "mean_cpu_percent": 6.27,
+      "max_cpu_percent": 17.12,
       "xruns_over_budget": 0
     },
     {
@@ -329,11 +329,11 @@
       "block_budget_us": 5333.33,
       "callbacks_executed": 937,
       "simulated_audio_seconds": 5.0,
-      "mean_callback_us": 345.85,
-      "p95_callback_us": 408.6,
-      "max_callback_us": 494.4,
-      "mean_cpu_percent": 6.48,
-      "max_cpu_percent": 9.27,
+      "mean_callback_us": 336.2,
+      "p95_callback_us": 382.2,
+      "max_callback_us": 655.7,
+      "mean_cpu_percent": 6.3,
+      "max_cpu_percent": 12.29,
       "xruns_over_budget": 0
     }
   ],

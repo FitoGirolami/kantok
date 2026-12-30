@@ -49,6 +49,27 @@ struct ParamsBody {
     reset_feedback_mute: Option<bool>,
     #[serde(alias = "companionTapEnabled", alias = "companion_tap_enabled")]
     companion_tap_enabled: Option<bool>,
+    #[serde(alias = "songTransposeSemitones", alias = "song_transpose_semitones")]
+    song_transpose_semitones: Option<i32>,
+    #[serde(alias = "voicePitchShiftSemitones", alias = "voice_pitch_shift_semitones")]
+    voice_pitch_shift_semitones: Option<f32>,
+    #[serde(alias = "formantShiftSemitones", alias = "formant_shift_semitones")]
+    formant_shift_semitones: Option<f32>,
+    #[serde(alias = "pitchIntensity", alias = "pitch_intensity")]
+    pitch_intensity: Option<f32>,
+    #[serde(alias = "retuneSpeedMs", alias = "retune_speed_ms")]
+    retune_speed_ms: Option<f32>,
+    naturalness: Option<f32>,
+    depth: Option<f32>,
+    brightness: Option<f32>,
+    #[serde(alias = "reverbAmount", alias = "reverb_amount")]
+    reverb_amount: Option<f32>,
+    #[serde(alias = "compressionAmount", alias = "compression_amount")]
+    compression_amount: Option<f32>,
+    #[serde(alias = "saturationAmount", alias = "saturation_amount")]
+    saturation_amount: Option<f32>,
+    #[serde(alias = "doublerAmount", alias = "doubler_amount")]
+    doubler_amount: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +109,9 @@ struct NativeStatusResponse {
     companion_tap_enabled: bool,
     panic_mute: bool,
     preset: &'static str,
+    song_transpose_semitones: i32,
+    voice_pitch_shift_semitones: f32,
+    formant_shift_semitones: f32,
     mic_volume: f32,
     music_volume: f32,
     callback_cpu_pct: f64,
@@ -96,6 +120,7 @@ struct NativeStatusResponse {
     xrun_count: u64,
     callbacks_total: u64,
     voiced: bool,
+    input_freq_hz: f32,
     applied_cents: f32,
     last_loopback: Option<LoopbackMeasurement>,
     safety: NativeSafetyDto,
@@ -336,6 +361,11 @@ fn build_status(state: &SharedEngineState) -> NativeStatusResponse {
         companion_tap_enabled: state.companion_tap_enabled.load(Ordering::Relaxed),
         panic_mute: state.panic_mute.load(Ordering::Relaxed),
         preset: NativePreset::from_u32(state.preset_id.load(Ordering::Relaxed)).as_str(),
+        song_transpose_semitones: state.song_transpose_semitones.load(Ordering::Relaxed),
+        voice_pitch_shift_semitones: unpack_f32(
+            state.voice_pitch_shift_bits.load(Ordering::Relaxed),
+        ),
+        formant_shift_semitones: unpack_f32(state.formant_shift_bits.load(Ordering::Relaxed)),
         mic_volume: unpack_f32(state.mic_volume_bits.load(Ordering::Relaxed)),
         music_volume: unpack_f32(state.music_volume_bits.load(Ordering::Relaxed)),
         callback_cpu_pct: (state.callback_cpu_pct_x100.load(Ordering::Relaxed) as f64) / 100.0,
@@ -344,6 +374,7 @@ fn build_status(state: &SharedEngineState) -> NativeStatusResponse {
         xrun_count: state.xrun_count.load(Ordering::Relaxed),
         callbacks_total: state.callbacks_total.load(Ordering::Relaxed),
         voiced: state.voiced.load(Ordering::Relaxed),
+        input_freq_hz: unpack_f32(state.input_freq_hz_bits.load(Ordering::Relaxed)),
         applied_cents: unpack_f32(state.applied_cents_bits.load(Ordering::Relaxed)),
         last_loopback,
         safety: NativeSafetyDto {
@@ -609,7 +640,83 @@ pub fn run_control_server(
                     Ok(body) => {
                         if let Some(p) = body.preset {
                             let preset = NativePreset::from_str(&p);
-                            state.preset_id.store(preset as u32, Ordering::Release);
+                            state.apply_preset_atomics(preset);
+                        }
+                        let mut voice_dirty = false;
+                        if let Some(tr) = body.song_transpose_semitones {
+                            state
+                                .song_transpose_semitones
+                                .store(tr.clamp(-12, 12), Ordering::Release);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.voice_pitch_shift_semitones {
+                            state
+                                .voice_pitch_shift_bits
+                                .store(pack_f32(v.clamp(-12.0, 12.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.formant_shift_semitones {
+                            state
+                                .formant_shift_bits
+                                .store(pack_f32(v.clamp(-6.0, 6.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.pitch_intensity {
+                            state
+                                .pitch_intensity_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.retune_speed_ms {
+                            state
+                                .retune_speed_ms_bits
+                                .store(pack_f32(v.clamp(10.0, 200.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.naturalness {
+                            state
+                                .naturalness_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.depth {
+                            state
+                                .depth_bits
+                                .store(pack_f32(v.clamp(-100.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.brightness {
+                            state
+                                .brightness_bits
+                                .store(pack_f32(v.clamp(-100.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.reverb_amount {
+                            state
+                                .reverb_amount_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.compression_amount {
+                            state
+                                .compression_amount_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.saturation_amount {
+                            state
+                                .saturation_amount_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if let Some(v) = body.doubler_amount {
+                            state
+                                .doubler_amount_bits
+                                .store(pack_f32(v.clamp(0.0, 100.0)), Ordering::Relaxed);
+                            voice_dirty = true;
+                        }
+                        if voice_dirty {
+                            state.voice_params_dirty.store(true, Ordering::Release);
                         }
                         if let Some(m) = body.mic_enabled {
                             if m {

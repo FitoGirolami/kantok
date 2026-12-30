@@ -69,6 +69,8 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     this.naturalness = 60;
     this.octaveAdapt = true;
     this.formantPreserve = true;
+    this.voicePitchShiftSemitones = 0;
+    this.formantShiftSemitones = 0;
     this.noiseGateDb = -48;
     this.minRms = Math.pow(10, this.noiseGateDb / 20);
 
@@ -134,6 +136,12 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
         }
         if (typeof msg.octaveAdapt === 'boolean') this.octaveAdapt = msg.octaveAdapt;
         if (typeof msg.formantPreserve === 'boolean') this.formantPreserve = msg.formantPreserve;
+        if (typeof msg.voicePitchShiftSemitones === 'number') {
+          this.voicePitchShiftSemitones = Math.max(-12, Math.min(12, msg.voicePitchShiftSemitones));
+        }
+        if (typeof msg.formantShiftSemitones === 'number') {
+          this.formantShiftSemitones = Math.max(-6, Math.min(6, msg.formantShiftSemitones));
+        }
         if (typeof msg.noiseGateDb === 'number') {
           this.noiseGateDb = Math.max(-72, Math.min(-20, msg.noiseGateDb));
           this.minRms = Math.pow(10, this.noiseGateDb / 20);
@@ -335,14 +343,17 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     if (Math.abs(errSt) <= deadZone) errSt = 0;
     else if (deadZone > 0) errSt -= Math.sign(errSt) * deadZone;
 
-    const desiredShift = errSt * (this.intensity / 100);
-    const desiredRatio = Math.max(0.55, Math.min(1.85, Math.pow(2, desiredShift / 12)));
+    const intensityFactor = this.enabled ? this.intensity / 100 : 0;
+    const correctionShift = errSt * intensityFactor;
+    const voiceShift = Math.max(-12, Math.min(12, this.voicePitchShiftSemitones || 0));
+    const totalShift = correctionShift + voiceShift;
+    const desiredRatio = Math.max(0.45, Math.min(2.25, Math.pow(2, totalShift / 12)));
 
     const tauSec = Math.max(0.006, this.retuneSpeedMs / 1000);
     const speedAlpha = 1 - Math.exp(-hopSec / tauSec);
     this.smoothedRatio += (desiredRatio - this.smoothedRatio) * speedAlpha;
 
-    this.targetFreqHz = 440 * Math.pow(2, (targetMidi - 69) / 12);
+    this.targetFreqHz = 440 * Math.pow(2, (targetMidi + voiceShift - 69) / 12);
     this.appliedCents = 1200 * Math.log2(this.smoothedRatio);
   }
 
@@ -381,8 +392,11 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     this.lastEpochPos = exactEpoch;
 
     const outCenter = outWriteBase + this.outCenter;
+    const readStep = this.formantPreserve
+      ? Math.max(0.68, Math.min(1.48, Math.pow(2, (this.formantShiftSemitones || 0) / 12)))
+      : this.smoothedRatio;
 
-    if (this.formantPreserve) {
+    if (Math.abs(readStep - 1.0) < 1e-4) {
       for (let k = -halfW; k <= halfW; k++) {
         const w = 0.5 * (1 + Math.cos((Math.PI * k) / halfW));
         const srcPos = exactEpoch + k + fracOffset;
@@ -395,10 +409,9 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
         this.normBuf[oIdx] += w;
       }
     } else {
-      const r = this.smoothedRatio;
       for (let k = -halfW; k <= halfW; k++) {
         const w = 0.5 * (1 + Math.cos((Math.PI * k) / halfW));
-        const srcPos = exactEpoch + (k + fracOffset) * r;
+        const srcPos = exactEpoch + (k + fracOffset) * readStep;
         const i0 = Math.floor(srcPos);
         const f = srcPos - i0;
         const s0 = this.inBuf[i0 & BUF_MASK];
@@ -419,7 +432,10 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     const outCh = output[0];
     const len = inCh.length;
 
-    const isEffectActive = this.enabled && this.intensity > 0.001;
+    const isEffectActive =
+      (this.enabled && this.intensity > 0.001) ||
+      Math.abs(this.voicePitchShiftSemitones || 0) > 0.05 ||
+      Math.abs(this.formantShiftSemitones || 0) > 0.05;
     const targetActiveMix = isEffectActive ? 1.0 : 0.0;
     const rampStep = 1 / (sampleRate * 0.008);
 
@@ -454,7 +470,8 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
       const wantPsola =
         isEffectActive &&
         this.currentFreqHz !== null &&
-        Math.abs(this.smoothedRatio - 1.0) > 0.002;
+        (Math.abs(this.smoothedRatio - 1.0) > 0.001 ||
+          Math.abs(this.formantShiftSemitones || 0) > 0.05);
       const targetWet = wantPsola ? 1.0 : 0.0;
       if (this.wetMix < targetWet) this.wetMix = Math.min(targetWet, this.wetMix + rampStep);
       else if (this.wetMix > targetWet) this.wetMix = Math.max(targetWet, this.wetMix - rampStep);

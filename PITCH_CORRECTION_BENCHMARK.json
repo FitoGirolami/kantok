@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "engine": "KANTOK Pitch Engine (TD-PSOLA + Formant Preservation + Unvoiced Bypass)",
-  "measuredAt": "2026-12-30T02:17:41.637Z",
+  "measuredAt": "2026-12-30T03:04:07.413Z",
   "sampleRateHz": 48000,
   "renderQuantumFrames": 128,
   "renderQuantumBudgetUs": 2666.67,
@@ -17,9 +17,9 @@
       "errorAfterCents": 0.11,
       "outputClarity": 1,
       "outputPeakLinear": 0.4999,
-      "avgCpuUsPer128Frames": 220.33,
-      "maxCpuUsPer128Frames": 2791.6,
-      "cpuBudgetPctAt48kHz": 8.26
+      "avgCpuUsPer128Frames": 194.94,
+      "maxCpuUsPer128Frames": 1511.8,
+      "cpuBudgetPctAt48kHz": 7.31
     },
     {
       "injectedDetuneCents": -50,
@@ -30,9 +30,9 @@
       "errorAfterCents": 0.1,
       "outputClarity": 1,
       "outputPeakLinear": 0.4999,
-      "avgCpuUsPer128Frames": 156.6,
-      "maxCpuUsPer128Frames": 1042,
-      "cpuBudgetPctAt48kHz": 5.87
+      "avgCpuUsPer128Frames": 214.75,
+      "maxCpuUsPer128Frames": 7532.9,
+      "cpuBudgetPctAt48kHz": 8.05
     },
     {
       "injectedDetuneCents": -25,
@@ -43,9 +43,9 @@
       "errorAfterCents": 0.1,
       "outputClarity": 1,
       "outputPeakLinear": 0.4999,
-      "avgCpuUsPer128Frames": 169.75,
-      "maxCpuUsPer128Frames": 1371.7,
-      "cpuBudgetPctAt48kHz": 6.37
+      "avgCpuUsPer128Frames": 178.03,
+      "maxCpuUsPer128Frames": 2116.7,
+      "cpuBudgetPctAt48kHz": 6.68
     },
     {
       "injectedDetuneCents": 25,
@@ -56,9 +56,9 @@
       "errorAfterCents": 0.09,
       "outputClarity": 1,
       "outputPeakLinear": 0.4999,
-      "avgCpuUsPer128Frames": 158.82,
-      "maxCpuUsPer128Frames": 457.3,
-      "cpuBudgetPctAt48kHz": 5.96
+      "avgCpuUsPer128Frames": 208.26,
+      "maxCpuUsPer128Frames": 6082.1,
+      "cpuBudgetPctAt48kHz": 7.81
     },
     {
       "injectedDetuneCents": 50,
@@ -69,9 +69,9 @@
       "errorAfterCents": 0.08,
       "outputClarity": 1,
       "outputPeakLinear": 0.5,
-      "avgCpuUsPer128Frames": 174.87,
-      "maxCpuUsPer128Frames": 2095.6,
-      "cpuBudgetPctAt48kHz": 6.56
+      "avgCpuUsPer128Frames": 238.02,
+      "maxCpuUsPer128Frames": 7765.1,
+      "cpuBudgetPctAt48kHz": 8.93
     },
     {
       "injectedDetuneCents": 100,
@@ -82,9 +82,9 @@
       "errorAfterCents": 0.07,
       "outputClarity": 1,
       "outputPeakLinear": 0.5,
-      "avgCpuUsPer128Frames": 151.14,
-      "maxCpuUsPer128Frames": 459.6,
-      "cpuBudgetPctAt48kHz": 5.67
+      "avgCpuUsPer128Frames": 162.3,
+      "maxCpuUsPer128Frames": 662.5,
+      "cpuBudgetPctAt48kHz": 6.09
     }
   ],
   "moderateVsIntensePlus50Cents": {

@@ -140,6 +140,63 @@ export function keyToPitchClass(key: MusicalKey): number {
   return CHROMATIC_KEYS.indexOf(key);
 }
 
+export function transposeKey(key: MusicalKey, semitones: number): MusicalKey {
+  const pc = keyToPitchClass(key);
+  const safePc = pc >= 0 ? pc : 0;
+  const shifted = (((safePc + Math.round(semitones)) % 12) + 12) % 12;
+  return CHROMATIC_KEYS[shifted];
+}
+
+const FLAT_TO_SHARP: Record<string, MusicalKey> = {
+  Db: 'C#',
+  Eb: 'D#',
+  Gb: 'F#',
+  Ab: 'G#',
+  Bb: 'A#',
+};
+
+function parseRootToken(token: string): { key: MusicalKey; rest: string } | null {
+  const m = /^([A-G])([#b]?)(.*)$/.exec(token.trim());
+  if (!m) return null;
+  const base = `${m[1]}${m[2]}`;
+  const key = (FLAT_TO_SHARP[base] ?? base) as MusicalKey;
+  if (!CHROMATIC_KEYS.includes(key)) return null;
+  return { key, rest: m[3] };
+}
+
+/**
+ * Transpone cualquier símbolo de acorde (p. ej. "Em", "F#m7", "Bb/D", "Gmaj7")
+ * manteniendo intactos sufijos armónicos y conservando "N" (sin acorde).
+ */
+export function transposeChordSymbol(chord: string, semitones: number): string {
+  const trimmed = chord.trim();
+  if (!trimmed || trimmed === 'N' || trimmed === '—' || Math.round(semitones) === 0) {
+    return trimmed;
+  }
+  const slashIdx = trimmed.indexOf('/');
+  const mainPart = slashIdx >= 0 ? trimmed.slice(0, slashIdx) : trimmed;
+  const bassPart = slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : null;
+
+  const parsedMain = parseRootToken(mainPart);
+  if (!parsedMain) return trimmed;
+  const newMain = `${transposeKey(parsedMain.key, semitones)}${parsedMain.rest}`;
+
+  if (!bassPart) return newMain;
+  const parsedBass = parseRootToken(bassPart);
+  if (!parsedBass) return `${newMain}/${bassPart}`;
+  return `${newMain}/${transposeKey(parsedBass.key, semitones)}${parsedBass.rest}`;
+}
+
+export function formatTransposedKeyLabel(
+  key: MusicalKey,
+  scale: MusicalScaleId,
+  semitones: number
+): string {
+  const trKey = transposeKey(key, semitones);
+  const suffix = scale === 'minor' || scale === 'minor_pentatonic' ? 'm' : '';
+  return `${trKey}${suffix}`;
+}
+
 export function frequencyToMidiFloat(freq: number, a4Hz = 440): number {
   return 69 + 12 * Math.log2(freq / a4Hz);
 }

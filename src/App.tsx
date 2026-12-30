@@ -49,14 +49,31 @@ import {
   createCompanionBridgeSession,
   KantokCompanionHost,
 } from './companion/webrtcCompanion';
-import { analyzePitch } from './dsp/musicTheory';
+import {
+  analyzePitch,
+  formatTransposedKeyLabel,
+  transposeChordSymbol,
+  transposeKey,
+} from './dsp/musicTheory';
+import {
+  recommendSongTransposition,
+  type VocalRangeProfile,
+} from './dsp/vocalCalibration';
 import { createDefaultRockVocalMatchProfile } from './dsp/vocalMatchAnalyzer';
 import {
   detectBrowserLocale,
   TRANSLATIONS,
   type KantokLocale,
 } from './i18n/translations';
-import { findActiveMelodyNote } from './rockvox/melodyComparator';
+import { findActiveChord, findActiveMelodyNote } from './rockvox/melodyComparator';
+import {
+  loadStoredSongTranspose,
+  loadStoredVocalRange,
+  loadStoredVoicePreferences,
+  saveStoredSongTranspose,
+  saveStoredVocalRange,
+  saveStoredVoicePreferences,
+} from './utils/voicePreferences';
 import {
   buildSyntheticDemoRockvoxPackage,
   loadRockvoxFromFileList,
@@ -76,11 +93,13 @@ import type {
 import type { CatalogManifest, CatalogTrack, SyntheticPresetId } from './types/catalog';
 import {
   KANTOK_VOICE_PRESETS,
+  KANTOK_VOICE_PROFILE_IDS,
   type KantokPitchConfig,
   type KantokPitchTelemetry,
   type KantokPresetId,
   type KantokVoiceFxConfig,
   type VocalMatchProfile,
+  type VoiceProfileId,
 } from './types/kantokVoice';
 import type {
   LoadedRockvoxPackage,
@@ -201,30 +220,52 @@ function KantokStudioApp() {
   const [sharedQueue, setSharedQueue] = useState<SharedQueueItem[]>([]);
   const [sharedGuests, setSharedGuests] = useState<SharedGuestDevice[]>([]);
 
-  // Estado KANTOK Voice (Fase II + Preset automático KANTOK Smart Voice)
-  const [activePreset, setActivePreset] = useState<KantokPresetId>('smart_voice');
-  const [kantokPitch, setKantokPitch] = useState<KantokPitchConfig>({
-    enabled: true,
+  // Estado KANTOK Voice Designer + Transposición Musical (−12..+12 st) con persistencia local
+  const storedVoiceInit = useMemo(() => loadStoredVoicePreferences(), []);
+  const [songTransposeSemitones, setSongTransposeSemitones] = useState(0);
+  const [vocalRange, setVocalRange] = useState<VocalRangeProfile | null>(() =>
+    loadStoredVocalRange()
+  );
+  const [nativeInputFreqHz, setNativeInputFreqHz] = useState<number | null>(null);
+
+  const [activeVoiceProfile, setActiveVoiceProfile] = useState<VoiceProfileId>(() =>
+    storedVoiceInit && KANTOK_VOICE_PROFILE_IDS.includes(storedVoiceInit.profileId)
+      ? storedVoiceInit.profileId
+      : 'smart_voice'
+  );
+  const [activePreset, setActivePreset] = useState<KantokPresetId>(() =>
+    storedVoiceInit && KANTOK_VOICE_PROFILE_IDS.includes(storedVoiceInit.profileId)
+      ? storedVoiceInit.profileId
+      : 'smart_voice'
+  );
+  const [kantokPitch, setKantokPitch] = useState<KantokPitchConfig>(() => ({
+    enabled: (storedVoiceInit?.intensity ?? 78) > 0,
     mode: 'melody',
     key: 'E',
     scale: 'minor',
-    intensity: 78,
-    retuneSpeedMs: 32,
-    naturalness: 44,
+    intensity: storedVoiceInit?.intensity ?? 78,
+    retuneSpeedMs: storedVoiceInit?.retuneSpeedMs ?? 32,
+    naturalness: storedVoiceInit?.naturalness ?? 44,
     octaveAdapt: true,
     formantPreserve: true,
+    voicePitchShiftSemitones: storedVoiceInit?.voicePitchShiftSemitones ?? 0,
+    formantShiftSemitones: storedVoiceInit?.formantShiftSemitones ?? 0,
     noiseGateDb: -48,
     latencyCompensationMs: 14,
     liveMode: true,
-  });
-  const [kantokFx, setKantokFx] = useState<KantokVoiceFxConfig>({
+  }));
+  const [kantokFx, setKantokFx] = useState<KantokVoiceFxConfig>(() => ({
     vocalMatchEnabled: true,
-    vocalMatchIntensity: 80,
-    reverbAmount: 24,
-    compressionAmount: 55,
+    vocalMatchIntensity: storedVoiceInit?.vocalMatchIntensity ?? 80,
+    reverbAmount: storedVoiceInit?.reverbAmount ?? 24,
+    compressionAmount: storedVoiceInit?.compressionAmount ?? 55,
+    saturationAmount: storedVoiceInit?.saturationAmount ?? 18,
+    doublerAmount: storedVoiceInit?.doublerAmount ?? 12,
+    depth: storedVoiceInit?.depth ?? 5,
+    brightness: storedVoiceInit?.brightness ?? 10,
     abMode: 'processed',
     liveMode: true,
-  });
+  }));
   const [kantokTelemetry, setKantokTelemetry] = useState<KantokPitchTelemetry>({
     inputFreqHz: null,
     targetFreqHz: null,
@@ -249,10 +290,32 @@ function KantokStudioApp() {
     audibleMonitor: false,
   });
 
+  // Tonalidad efectiva transpuesta coherentemente para afinador, acordes y UI
+  const effectiveKey = useMemo(
+    () => transposeKey(selectedKey, songTransposeSemitones),
+    [selectedKey, songTransposeSemitones]
+  );
+  const transposedKeyLabel = useMemo(
+    () => formatTransposedKeyLabel(selectedKey, selectedScale, songTransposeSemitones),
+    [selectedKey, selectedScale, songTransposeSemitones]
+  );
+  const activeTransposedChord = useMemo(() => {
+    const chordList = rockvoxPkg?.chords?.chords ?? [];
+    if (chordList.length === 0 || !track.isPlaying) return null;
+    const seg = findActiveChord(chordList, track.currentTimeSec);
+    if (!seg || !seg.chord || seg.chord === 'N') return null;
+    return transposeChordSymbol(seg.chord, songTransposeSemitones);
+  }, [rockvoxPkg, track.isPlaying, track.currentTimeSec, songTransposeSemitones]);
+
+  const keyRecommendation = useMemo(() => {
+    if (!vocalRange || !rockvoxPkg || rockvoxPkg.melody.notes.length < 5) return null;
+    return recommendSongTransposition(rockvoxPkg.melody.notes, vocalRange);
+  }, [vocalRange, rockvoxPkg]);
+
   // Mantener refs actualizadas para el callback de pitch sin recrear el motor
-  const keyRef = useRef<MusicalKey>(selectedKey);
+  const keyRef = useRef<MusicalKey>(effectiveKey);
   const scaleRef = useRef<MusicalScaleId>(selectedScale);
-  keyRef.current = selectedKey;
+  keyRef.current = effectiveKey;
   scaleRef.current = selectedScale;
 
   useEffect(() => {
@@ -306,13 +369,40 @@ function KantokStudioApp() {
       });
   }, []);
 
-  // Sincronizar tonalidad/escala con KANTOK Pitch Engine
+  // Sincronizar tonalidad transpuesta / escala y preferencias persistidas con KANTOK Pitch Engine (Web)
   useEffect(() => {
-    setKantokPitch((prev) => ({ ...prev, key: selectedKey, scale: selectedScale }));
-    engineRef.current?.setKantokPitchConfig({ key: selectedKey, scale: selectedScale });
-  }, [selectedKey, selectedScale]);
+    setKantokPitch((prev) => ({ ...prev, key: effectiveKey, scale: selectedScale }));
+    engineRef.current?.setKantokPitchConfig({ key: effectiveKey, scale: selectedScale });
+  }, [effectiveKey, selectedScale]);
 
-  // Alimentar continuamente la nota melódica de referencia (melody.json) con compensación de latencia
+  // Aplicar preferencias locales guardadas al inicializar Web Audio Engine
+  useEffect(() => {
+    engineRef.current?.setKantokPitchConfig(kantokPitch);
+    engineRef.current?.setKantokFxConfig(kantokFx);
+    // Solo al montar inicialmente
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persistir automáticamente preferencias personales del diseñador de voz
+  useEffect(() => {
+    saveStoredVoicePreferences({
+      profileId: activeVoiceProfile,
+      intensity: kantokPitch.intensity,
+      retuneSpeedMs: kantokPitch.retuneSpeedMs,
+      naturalness: kantokPitch.naturalness,
+      voicePitchShiftSemitones: kantokPitch.voicePitchShiftSemitones ?? 0,
+      formantShiftSemitones: kantokPitch.formantShiftSemitones ?? 0,
+      depth: kantokFx.depth ?? 0,
+      brightness: kantokFx.brightness ?? 0,
+      reverbAmount: kantokFx.reverbAmount,
+      compressionAmount: kantokFx.compressionAmount,
+      saturationAmount: kantokFx.saturationAmount ?? 0,
+      doublerAmount: kantokFx.doublerAmount ?? 0,
+      vocalMatchIntensity: kantokFx.vocalMatchIntensity,
+    });
+  }, [activeVoiceProfile, kantokPitch, kantokFx]);
+
+  // Alimentar continuamente la nota melódica de referencia transpuesta (melody.json + songTranspose)
   useEffect(() => {
     if (!rockvoxPkg || rockvoxPkg.melody.notes.length === 0) {
       engineRef.current?.setKantokMelodyHint(null, 0);
@@ -322,74 +412,153 @@ function KantokStudioApp() {
     const lookupTime = Math.max(0, track.currentTimeSec - compSec);
     const activeNote = findActiveMelodyNote(rockvoxPkg.melody.notes, lookupTime);
     engineRef.current?.setKantokMelodyHint(
-      activeNote ? activeNote.midiNote : null,
+      activeNote ? activeNote.midiNote + songTransposeSemitones : null,
       activeNote ? activeNote.confidence : 0
     );
-  }, [rockvoxPkg, track.currentTimeSec, latency.outputLatencyMs, kantokPitch.liveMode]);
+  }, [
+    rockvoxPkg,
+    track.currentTimeSec,
+    latency.outputLatencyMs,
+    kantokPitch.liveMode,
+    songTransposeSemitones,
+  ]);
 
-  const handleKantokPitchChange = useCallback((patch: Partial<KantokPitchConfig>) => {
-    setActivePreset('custom');
-    setKantokPitch((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.setKantokPitchConfig(next);
-      return next;
-    });
-  }, []);
+  const buildNativeVoiceDesignerPayload = useCallback(
+    (
+      pitch: KantokPitchConfig,
+      fx: KantokVoiceFxConfig,
+      profile: VoiceProfileId,
+      transpose: number
+    ) => ({
+      preset: profile,
+      songTransposeSemitones: transpose,
+      voicePitchShiftSemitones: pitch.voicePitchShiftSemitones ?? 0,
+      formantShiftSemitones: pitch.formantShiftSemitones ?? 0,
+      pitchIntensity: pitch.enabled ? pitch.intensity : 0,
+      retuneSpeedMs: pitch.retuneSpeedMs,
+      naturalness: pitch.naturalness,
+      depth: fx.depth ?? 0,
+      brightness: fx.brightness ?? 0,
+      reverbAmount: fx.reverbAmount,
+      compressionAmount: fx.compressionAmount,
+      saturationAmount: fx.saturationAmount ?? 0,
+      doublerAmount: fx.doublerAmount ?? 0,
+    }),
+    []
+  );
 
-  const handleKantokFxChange = useCallback((patch: Partial<KantokVoiceFxConfig>) => {
-    if (patch.abMode === undefined) {
+  const handleSongTransposeChange = useCallback(
+    (nextSemitones: number) => {
+      const clamped = Math.max(-12, Math.min(12, Math.round(nextSemitones)));
+      setSongTransposeSemitones(clamped);
+      saveStoredSongTranspose(rockvoxPkg?.manifest.songId, clamped);
+      engineRef.current?.setSongTransposeSemitones(clamped);
+      if (audioEngineMode === 'native') {
+        void sendNativeParams({ songTransposeSemitones: clamped });
+      }
+    },
+    [audioEngineMode, rockvoxPkg?.manifest.songId]
+  );
+
+  const handleKantokPitchChange = useCallback(
+    (patch: Partial<KantokPitchConfig>) => {
       setActivePreset('custom');
-    }
-    setKantokFx((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.setKantokFxConfig(next);
-      return next;
-    });
+      setKantokPitch((prev) => {
+        const next = { ...prev, ...patch };
+        engineRef.current?.setKantokPitchConfig(next);
+        if (audioEngineMode === 'native') {
+          void sendNativeParams({
+            voicePitchShiftSemitones: next.voicePitchShiftSemitones ?? 0,
+            formantShiftSemitones: next.formantShiftSemitones ?? 0,
+            pitchIntensity: next.enabled ? next.intensity : 0,
+            retuneSpeedMs: next.retuneSpeedMs,
+            naturalness: next.naturalness,
+          });
+        }
+        return next;
+      });
+    },
+    [audioEngineMode]
+  );
+
+  const handleKantokFxChange = useCallback(
+    (patch: Partial<KantokVoiceFxConfig>) => {
+      if (patch.abMode === undefined) {
+        setActivePreset('custom');
+      }
+      setKantokFx((prev) => {
+        const next = { ...prev, ...patch };
+        engineRef.current?.setKantokFxConfig(next);
+        if (audioEngineMode === 'native') {
+          void sendNativeParams({
+            depth: next.depth ?? 0,
+            brightness: next.brightness ?? 0,
+            reverbAmount: next.reverbAmount,
+            compressionAmount: next.compressionAmount,
+            saturationAmount: next.saturationAmount ?? 0,
+            doublerAmount: next.doublerAmount ?? 0,
+          });
+        }
+        return next;
+      });
+    },
+    [audioEngineMode]
+  );
+
+  const handleSelectKantokPreset = useCallback(
+    (presetId: Exclude<KantokPresetId, 'custom'>) => {
+      const preset = KANTOK_VOICE_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      setActivePreset(preset.id);
+      if (KANTOK_VOICE_PROFILE_IDS.includes(preset.id as VoiceProfileId)) {
+        setActiveVoiceProfile(preset.id as VoiceProfileId);
+      }
+      setKantokPitch((prev) => {
+        const next = { ...prev, ...preset.pitch };
+        engineRef.current?.setKantokPitchConfig(next);
+        return next;
+      });
+      setKantokFx((prev) => {
+        const next = { ...prev, ...preset.fx };
+        engineRef.current?.setKantokFxConfig(next);
+        return next;
+      });
+      if (audioEngineMode === 'native') {
+        const nativeProfile: VoiceProfileId = KANTOK_VOICE_PROFILE_IDS.includes(
+          preset.id as VoiceProfileId
+        )
+          ? (preset.id as VoiceProfileId)
+          : preset.id === 'intensa'
+            ? 'hard_tune'
+            : 'studio';
+        void sendNativeParams({ preset: nativeProfile });
+      }
+    },
+    [audioEngineMode]
+  );
+
+  const handleSelectVoiceProfile = useCallback(
+    (profileId: VoiceProfileId) => {
+      setActiveVoiceProfile(profileId);
+      handleSelectKantokPreset(profileId);
+    },
+    [handleSelectKantokPreset]
+  );
+
+  const handleSaveVocalRange = useCallback((profile: VocalRangeProfile | null) => {
+    setVocalRange(profile);
+    saveStoredVocalRange(profile);
   }, []);
 
-  const handleSelectKantokPreset = useCallback((presetId: Exclude<KantokPresetId, 'custom'>) => {
-    const preset = KANTOK_VOICE_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    setActivePreset(preset.id);
-    setKantokPitch((prev) => {
-      const next = { ...prev, ...preset.pitch };
-      engineRef.current?.setKantokPitchConfig(next);
-      return next;
-    });
-    setKantokFx((prev) => {
-      const next = { ...prev, ...preset.fx };
-      engineRef.current?.setKantokFxConfig(next);
-      return next;
-    });
-  }, []);
-
-  // Mapeo simplificado de presets visibles en KANTOK (Smart Voice / Natural / Live / Intensa)
-  const simplePreset: SimpleVoicePreset =
-    activePreset === 'natural'
-      ? 'natural'
-      : activePreset === 'live'
-        ? 'live'
-        : activePreset === 'intensa'
-          ? 'intensa'
-          : activePreset === 'rock_studio'
-            ? 'studio'
-            : 'smart_voice';
+  // Mapeo simplificado de presets compatibles
+  const simplePreset: SimpleVoicePreset = activeVoiceProfile;
 
   const handleSimplePresetChange = useCallback(
     (preset: SimpleVoicePreset) => {
-      const map: Record<SimpleVoicePreset, Exclude<KantokPresetId, 'custom'>> = {
-        smart_voice: 'smart_voice',
-        natural: 'natural',
-        studio: 'rock_studio',
-        live: 'live',
-        intensa: 'intensa',
-      };
-      handleSelectKantokPreset(map[preset]);
-      if (audioEngineMode === 'native') {
-        void sendNativeParams({ preset });
-      }
+      const mapped: VoiceProfileId = preset === 'intensa' ? 'hard_tune' : preset;
+      handleSelectVoiceProfile(mapped);
     },
-    [handleSelectKantokPreset, audioEngineMode]
+    [handleSelectVoiceProfile]
   );
 
   // Detección automática de KANTOK Native Audio Engine (127.0.0.1:47893):
@@ -407,7 +576,12 @@ function KantokStudioApp() {
           setAudioEngineMode('native');
           nativeFailCountRef.current = 0;
           void sendNativeParams({
-            preset: simplePreset,
+            ...buildNativeVoiceDesignerPayload(
+              kantokPitch,
+              kantokFx,
+              activeVoiceProfile,
+              songTransposeSemitones
+            ),
             micEnabled: false,
             micVolume,
             musicVolume: trackVolume,
@@ -448,7 +622,12 @@ function KantokStudioApp() {
         nativeFailCountRef.current = 0;
 
         await sendNativeParams({
-          preset: simplePreset,
+          ...buildNativeVoiceDesignerPayload(
+            kantokPitch,
+            kantokFx,
+            activeVoiceProfile,
+            songTransposeSemitones
+          ),
           micEnabled: false,
           micVolume,
           musicVolume: trackVolume,
@@ -503,6 +682,11 @@ function KantokStudioApp() {
       }
       nativeFailCountRef.current = 0;
       setMicActive(st.micEnabled);
+      setNativeInputFreqHz(
+        st.voiced && typeof st.inputFreqHz === 'number' && st.inputFreqHz > 60
+          ? st.inputFreqHz
+          : null
+      );
       setTrack((prev) => ({
         ...prev,
         isPlaying: st.playing,
@@ -536,8 +720,13 @@ function KantokStudioApp() {
     if (audioEngineMode === 'native') {
       const nextMic = !micActive;
       const st = await sendNativeParams({
+        ...buildNativeVoiceDesignerPayload(
+          kantokPitch,
+          kantokFx,
+          activeVoiceProfile,
+          songTransposeSemitones
+        ),
         micEnabled: nextMic,
-        preset: simplePreset,
         micVolume,
         musicVolume: trackVolume,
         panicMute: false,
@@ -592,8 +781,8 @@ function KantokStudioApp() {
 
   const noteAnalysis = useMemo(() => {
     if (!pitchFrame?.voiced || pitchFrame.frequency === null) return null;
-    return analyzePitch(pitchFrame.frequency, selectedKey, selectedScale);
-  }, [pitchFrame, selectedKey, selectedScale]);
+    return analyzePitch(pitchFrame.frequency, effectiveKey, selectedScale);
+  }, [pitchFrame, effectiveKey, selectedScale]);
 
   const handleToggleMic = useCallback(async () => {
     const engine = engineRef.current;
@@ -696,6 +885,9 @@ function KantokStudioApp() {
     setPrepStage('reading');
     try {
       const parsed = await loadRockvoxFromFileList(files);
+      const savedTranspose = loadStoredSongTranspose(parsed.pkg.manifest.songId);
+      setSongTransposeSemitones(savedTranspose);
+      engine.setSongTransposeSemitones(savedTranspose);
       setRockvoxPkg(parsed.pkg);
       setGuideVocalEnabled(false);
       setStemMode('karaoke_mix');
@@ -738,6 +930,9 @@ function KantokStudioApp() {
         built.pkg.manifest.metadata.title,
         'Paquete ROCKVOX sintético CC0 · Instrumental + Voz guía + Letras + Melodía'
       );
+      const savedTranspose = loadStoredSongTranspose(built.pkg.manifest.songId);
+      setSongTransposeSemitones(savedTranspose);
+      engine.setSongTransposeSemitones(savedTranspose);
       setRockvoxPkg(built.pkg);
       setGuideVocalEnabled(false);
       setStemMode('karaoke_mix');
@@ -774,7 +969,10 @@ function KantokStudioApp() {
         );
         if (signal?.aborted) return;
 
-        // Mostrar de inmediato metadatos, letras, melodía y estado SHA-256 mientras decodifica el audio
+        // Mostrar de inmediato metadatos, letras, melodía, estado SHA-256 y transposición guardada
+        const savedTranspose = loadStoredSongTranspose(parsed.pkg.manifest.songId);
+        setSongTransposeSemitones(savedTranspose);
+        engine.setSongTransposeSemitones(savedTranspose);
         setRockvoxPkg(parsed.pkg);
         setGuideVocalEnabled(false);
         setStemMode('karaoke_mix');
@@ -785,6 +983,7 @@ function KantokStudioApp() {
         if (audioEngineMode === 'native' && packageFolder) {
           const nativeRes = await loadSongInNativeEngine(packageFolder);
           if (nativeRes.ok) {
+            void sendNativeParams({ songTransposeSemitones: savedTranspose });
             setTrack({
               loaded: true,
               title: parsed.pkg.manifest.metadata.title,
@@ -1159,6 +1358,21 @@ function KantokStudioApp() {
           guideVocalEnabled={guideVocalEnabled}
           safety={safety}
           simplePreset={simplePreset}
+          activeVoiceProfile={activeVoiceProfile}
+          pitchConfig={kantokPitch}
+          fxConfig={kantokFx}
+          songTransposeSemitones={songTransposeSemitones}
+          transposedKeyLabel={transposedKeyLabel}
+          activeTransposedChord={activeTransposedChord}
+          vocalRange={vocalRange}
+          keyRecommendation={keyRecommendation}
+          liveInputFreqHz={
+            audioEngineMode === 'native'
+              ? nativeInputFreqHz
+              : pitchFrame?.voiced && pitchFrame.frequency
+                ? pitchFrame.frequency
+                : null
+          }
           loading={loadingTrack}
           prepStage={prepStage}
           errorBanner={errorBanner}
@@ -1221,6 +1435,15 @@ function KantokStudioApp() {
             }
           }}
           onSimplePresetChange={handleSimplePresetChange}
+          onSelectVoiceProfile={handleSelectVoiceProfile}
+          onChangeVoicePitch={handleKantokPitchChange}
+          onChangeVoiceFx={handleKantokFxChange}
+          onSongTransposeChange={handleSongTransposeChange}
+          onSaveVocalRange={handleSaveVocalRange}
+          onResetVoiceProfile={() => handleSelectVoiceProfile(activeVoiceProfile)}
+          onEnableMicForCalibration={async () => {
+            if (!micActive) await handleToggleMicAutoAssist();
+          }}
           onToggleGuideVocal={() => {
             const next = !guideVocalEnabled;
             setGuideVocalEnabled(next);

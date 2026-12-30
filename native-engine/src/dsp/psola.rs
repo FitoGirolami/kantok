@@ -31,11 +31,13 @@ pub struct PitchConfig {
     pub mode: PitchMode,
     pub key_semitone: i32, // 0=C .. 11=B (4=E)
     pub scale: ScaleId,
-    pub intensity: f32,       // 0..100
-    pub retune_speed_ms: f32, // 10..200
-    pub naturalness: f32,     // 0..100
+    pub intensity: f32,                 // 0..100
+    pub retune_speed_ms: f32,           // 10..200
+    pub naturalness: f32,               // 0..100
     pub octave_adapt: bool,
     pub formant_preserve: bool,
+    pub voice_pitch_shift_semitones: f32, // −12..+12 (post-afinación armónica)
+    pub formant_shift_semitones: f32,     // −6..+6 (desplazamiento independiente de formantes)
     pub noise_gate_db: f32,
     pub live_mode: bool,
 }
@@ -52,6 +54,8 @@ impl Default for PitchConfig {
             naturalness: 65.0,
             octave_adapt: true,
             formant_preserve: true,
+            voice_pitch_shift_semitones: 0.0,
+            formant_shift_semitones: 0.0,
             noise_gate_db: -48.0,
             live_mode: true,
         }
@@ -233,8 +237,15 @@ impl KantokPsolaEngine {
     }
 
     #[inline]
+    fn has_active_transform(&self) -> bool {
+        (self.config.enabled && self.config.intensity > 0.001)
+            || self.config.voice_pitch_shift_semitones.abs() > 0.05
+            || self.config.formant_shift_semitones.abs() > 0.05
+    }
+
+    #[inline]
     pub fn telemetry(&self) -> PitchTelemetry {
-        let bypassed = !self.config.enabled || self.config.intensity <= 0.001;
+        let bypassed = !self.has_active_transform();
         PitchTelemetry {
             input_freq_hz: self.current_freq_hz.unwrap_or(0.0),
             target_freq_hz: self.target_freq_hz.unwrap_or(0.0),
@@ -362,15 +373,23 @@ impl KantokPsolaEngine {
             effective_delta -= effective_delta.signum() * dead_zone;
         }
 
-        let intensity_factor = (self.config.intensity / 100.0).clamp(0.0, 1.0);
-        let desired_shift = effective_delta * intensity_factor;
-        let desired_ratio = 2.0f32.powf(desired_shift / 12.0).clamp(0.55, 1.85);
+        let intensity_factor = if self.config.enabled {
+            (self.config.intensity / 100.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // Primero afina a la melodía/escala transpuesta y LUEGO aplica el desplazamiento creativo de voz
+        // para garantizar cero conflicto entre afinador y Voice Designer.
+        let correction_shift = effective_delta * intensity_factor;
+        let voice_shift = self.config.voice_pitch_shift_semitones.clamp(-12.0, 12.0);
+        let total_shift = correction_shift + voice_shift;
+        let desired_ratio = 2.0f32.powf(total_shift / 12.0).clamp(0.45, 2.25);
 
         let tau_sec = (self.config.retune_speed_ms / 1000.0).max(0.006);
         let speed_alpha = 1.0 - (-hop_sec / tau_sec).exp();
         self.smoothed_ratio += (desired_ratio - self.smoothed_ratio) * speed_alpha;
 
-        self.target_freq_hz = Some(midi_to_freq(target_midi));
+        self.target_freq_hz = Some(midi_to_freq(target_midi + voice_shift));
         self.applied_cents = 1200.0 * self.smoothed_ratio.log2();
     }
 
@@ -416,7 +435,17 @@ impl KantokPsolaEngine {
         let out_center = (out_write_base + self.out_center) as isize;
         let inv_half_w = std::f32::consts::PI / (half_w.max(1) as f32);
 
-        if self.config.formant_preserve {
+        // Desplazamiento independiente de formantes dentro del grano TD-PSOLA:
+        // formant_ratio = 1.0 preserva formantes; < 1.0 agranda tracto vocal (Deep); > 1.0 aclara (Bright)
+        let read_step = if self.config.formant_preserve {
+            2.0f32
+                .powf(self.config.formant_shift_semitones.clamp(-6.0, 6.0) / 12.0)
+                .clamp(0.68, 1.48)
+        } else {
+            self.smoothed_ratio
+        };
+
+        if (read_step - 1.0).abs() < 1e-4 {
             for k in -half_w..=half_w {
                 let w = 0.5 * (1.0 + (inv_half_w * k as f32).cos());
                 let src_pos = exact_epoch + k as f32 + frac_offset;
@@ -430,10 +459,9 @@ impl KantokPsolaEngine {
                 self.norm_buf[o_idx] += w;
             }
         } else {
-            let r = self.smoothed_ratio;
             for k in -half_w..=half_w {
                 let w = 0.5 * (1.0 + (inv_half_w * k as f32).cos());
-                let src_pos = exact_epoch + (k as f32 + frac_offset) * r;
+                let src_pos = exact_epoch + (k as f32 + frac_offset) * read_step;
                 let i0 = src_pos.floor() as isize;
                 let f = src_pos - i0 as f32;
                 let s0 = self.in_buf[i0 as usize & BUF_MASK];
@@ -449,7 +477,7 @@ impl KantokPsolaEngine {
     /// Procesa un bloque de muestras mono in-place o entrada->salida (0 asignaciones, 0 bloqueos).
     pub fn process_block(&mut self, input: &[f32], output: &mut [f32]) {
         let len = input.len().min(output.len());
-        let is_effect_active = self.config.enabled && self.config.intensity > 0.001;
+        let is_effect_active = self.has_active_transform();
         let target_active_mix = if is_effect_active { 1.0f32 } else { 0.0f32 };
         let ramp_step = 1.0 / (self.sample_rate * 0.008);
 
@@ -488,7 +516,8 @@ impl KantokPsolaEngine {
 
             let want_psola = is_effect_active
                 && self.current_freq_hz.is_some()
-                && (self.smoothed_ratio - 1.0).abs() > 0.001;
+                && ((self.smoothed_ratio - 1.0).abs() > 0.001
+                    || self.config.formant_shift_semitones.abs() > 0.05);
             let target_wet = if want_psola { 1.0 } else { 0.0 };
             if self.wet_mix < target_wet {
                 self.wet_mix = (self.wet_mix + ramp_step).min(target_wet);
@@ -595,6 +624,56 @@ mod tests {
         assert!(
             residual_cents.abs() < 12.0,
             "expected <12 cents residual error, got {residual_cents:.2} cents (f={out_f:.2} Hz)"
+        );
+    }
+
+    #[test]
+    fn voice_pitch_shift_and_independent_formants_stay_harmonically_coherent() {
+        let sr = 48000.0;
+        let base_hz = 220.0; // A3 (MIDI 57)
+        let detuned_hz = base_hz * 2.0f32.powf(-40.0 / 1200.0); // -40 cents flat
+        let mut cfg = PitchConfig::default();
+        cfg.enabled = true;
+        cfg.mode = PitchMode::Melody;
+        cfg.intensity = 100.0;
+        cfg.retune_speed_ms = 16.0;
+        cfg.naturalness = 0.0;
+        cfg.voice_pitch_shift_semitones = 5.0; // +5 st (D4 = 293.66 Hz)
+        cfg.formant_shift_semitones = -2.5;
+        cfg.live_mode = true;
+
+        let mut eng = KantokPsolaEngine::new(sr, cfg);
+        eng.set_melody_hint(Some(57.0), 1.0); // Afina primero a A3 (57), luego desplaza +5 st -> 62 (D4)
+
+        let input = synth_vocal(sr, detuned_hz, 48000);
+        let mut output = vec![0.0f32; 48000];
+        for chunk in (0..48000).step_by(64) {
+            eng.process_block(&input[chunk..chunk + 64], &mut output[chunk..chunk + 64]);
+        }
+
+        let tail = &output[36000..38048];
+        let mut down = [0.0f32; 512];
+        let mut scratch = [0.0f32; 512];
+        for i in 0..512 {
+            down[i] = 0.5 * (tail[i * 2] + tail[i * 2 + 1]);
+        }
+        let est = detect_pitch_yin(
+            &down,
+            YinConfig {
+                sample_rate: sr * 0.5,
+                threshold: 0.16,
+                min_freq: 95.0,
+                max_freq: 950.0,
+                min_rms: 0.005,
+            },
+            &mut scratch,
+        );
+        let expected_hz = midi_to_freq(62.0); // D4 = 293.66 Hz
+        let out_f = est.frequency.expect("shifted voice must have clear f0");
+        let err = (1200.0 * (out_f / expected_hz).log2()).abs();
+        assert!(
+            err < 16.0,
+            "Voice shift +5 st con afinación debe llegar a D4 ({expected_hz:.2} Hz), medido {out_f:.2} Hz (err={err:.2} c)"
         );
     }
 }
