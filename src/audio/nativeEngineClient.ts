@@ -30,6 +30,8 @@ export interface NativeSafetySnapshot {
   feedbackAutoMuted: boolean;
   feedbackAutoMuteCount: number;
   feedbackPeakHz: number;
+  feedbackNotchCount?: number;
+  feedbackGainMultiplier?: number;
   clippingMic: boolean;
   limiterReductionDb: number;
 }
@@ -55,7 +57,7 @@ export interface NativeEngineStatus {
   micEnabled: boolean;
   guideVocalEnabled: boolean;
   panicMute: boolean;
-  preset: 'natural' | 'studio' | 'live' | 'intensa';
+  preset: 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
   micVolume: number;
   musicVolume: number;
   callbackCpuPct: number;
@@ -234,7 +236,7 @@ export async function sendNativeTransport(
 
 export async function sendNativeParams(
   params: {
-    preset?: 'natural' | 'studio' | 'live' | 'intensa';
+    preset?: 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
     micEnabled?: boolean;
     micVolume?: number;
     musicVolume?: number;

@@ -201,27 +201,29 @@ function KantokStudioApp() {
   const [sharedQueue, setSharedQueue] = useState<SharedQueueItem[]>([]);
   const [sharedGuests, setSharedGuests] = useState<SharedGuestDevice[]>([]);
 
-  // Estado KANTOK Voice (Fase II — Corrección Vocal y Vocal Match)
-  const [activePreset, setActivePreset] = useState<KantokPresetId>('rock_studio');
+  // Estado KANTOK Voice (Fase II + Preset automático KANTOK Smart Voice)
+  const [activePreset, setActivePreset] = useState<KantokPresetId>('smart_voice');
   const [kantokPitch, setKantokPitch] = useState<KantokPitchConfig>({
     enabled: true,
     mode: 'melody',
     key: 'E',
     scale: 'minor',
-    intensity: 72,
-    retuneSpeedMs: 65,
-    naturalness: 62,
+    intensity: 78,
+    retuneSpeedMs: 32,
+    naturalness: 44,
     octaveAdapt: true,
     formantPreserve: true,
     noiseGateDb: -48,
-    latencyCompensationMs: 28,
+    latencyCompensationMs: 14,
+    liveMode: true,
   });
   const [kantokFx, setKantokFx] = useState<KantokVoiceFxConfig>({
     vocalMatchEnabled: true,
-    vocalMatchIntensity: 75,
-    reverbAmount: 28,
-    compressionAmount: 62,
+    vocalMatchIntensity: 80,
+    reverbAmount: 24,
+    compressionAmount: 55,
     abMode: 'processed',
+    liveMode: true,
   });
   const [kantokTelemetry, setKantokTelemetry] = useState<KantokPitchTelemetry>({
     inputFreqHz: null,
@@ -316,14 +318,14 @@ function KantokStudioApp() {
       engineRef.current?.setKantokMelodyHint(null, 0);
       return;
     }
-    const compSec = (latency.outputLatencyMs ?? 15) / 1000 + 0.028;
+    const compSec = (latency.outputLatencyMs ?? 15) / 1000 + (kantokPitch.liveMode ? 0.014 : 0.028);
     const lookupTime = Math.max(0, track.currentTimeSec - compSec);
     const activeNote = findActiveMelodyNote(rockvoxPkg.melody.notes, lookupTime);
     engineRef.current?.setKantokMelodyHint(
       activeNote ? activeNote.midiNote : null,
       activeNote ? activeNote.confidence : 0
     );
-  }, [rockvoxPkg, track.currentTimeSec, latency.outputLatencyMs]);
+  }, [rockvoxPkg, track.currentTimeSec, latency.outputLatencyMs, kantokPitch.liveMode]);
 
   const handleKantokPitchChange = useCallback((patch: Partial<KantokPitchConfig>) => {
     setActivePreset('custom');
@@ -361,7 +363,7 @@ function KantokStudioApp() {
     });
   }, []);
 
-  // Mapeo simplificado de presets visibles en KANTOK (Natural / Studio / Live / Intensa)
+  // Mapeo simplificado de presets visibles en KANTOK (Smart Voice / Natural / Live / Intensa)
   const simplePreset: SimpleVoicePreset =
     activePreset === 'natural'
       ? 'natural'
@@ -369,11 +371,14 @@ function KantokStudioApp() {
         ? 'live'
         : activePreset === 'intensa'
           ? 'intensa'
-          : 'studio';
+          : activePreset === 'rock_studio'
+            ? 'studio'
+            : 'smart_voice';
 
   const handleSimplePresetChange = useCallback(
     (preset: SimpleVoicePreset) => {
       const map: Record<SimpleVoicePreset, Exclude<KantokPresetId, 'custom'>> = {
+        smart_voice: 'smart_voice',
         natural: 'natural',
         studio: 'rock_studio',
         live: 'live',

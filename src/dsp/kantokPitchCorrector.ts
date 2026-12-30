@@ -80,6 +80,7 @@ export class KantokPitchCorrector {
   private lastEpochPos = 0;
   private wetMix = 0; // Crossfade suave 0 (dry/unvoiced) -> 1 (PSOLA procesado)
   private activeMix = 0; // Crossfade suave para bypass real inmediato
+  private voicedHoldHops = 0;
 
   // Referencia melódica externa (melody.json)
   private melodyHint: TargetMelodyHint = { midiNote: null, confidence: 0 };
@@ -210,7 +211,7 @@ export class KantokPitchCorrector {
       this.yinFrameDown,
       {
         sampleRate: this.sampleRate * 0.5,
-        threshold: 0.14,
+        threshold: 0.16,
         minFreq: this.minFreq,
         maxFreq: 950,
         minRms,
@@ -220,16 +221,20 @@ export class KantokPitchCorrector {
 
     const hopSec = this.yinHop / this.sampleRate;
 
-    // Tratamiento diferenciado de consonantes, respiraciones y tramos sin voz (clarity < 0.84)
-    if (est.frequency === null || est.clarity < 0.84) {
+    // Umbral calibrado para voz humana real con monitores externos (clarity >= 0.66) + histéresis 50 ms
+    if (est.frequency === null || est.clarity < 0.66) {
+      if (this.voicedHoldHops > 0) {
+        this.voicedHoldHops--;
+        return;
+      }
       this.currentFreqHz = null;
       this.targetFreqHz = null;
       this.appliedCents = 0;
       this.lastRefSource = 'none';
-      // Relajar suavemente hacia ratio 1.0
-      this.smoothedRatio += (1.0 - this.smoothedRatio) * 0.25;
+      this.smoothedRatio += (1.0 - this.smoothedRatio) * 0.2;
       return;
     }
+    this.voicedHoldHops = Math.max(6, Math.min(22, Math.round(0.05 / hopSec)));
 
     // Protección contra saltos de octava súbitos aislados
     let freq = est.frequency;
@@ -269,7 +274,7 @@ export class KantokPitchCorrector {
 
     // Zona muerta sutil solo con alta naturalidad (evita robotizar afinación ya precisa)
     const errorSemitones = targetMidi + preservedVibrato - detectedMidi;
-    const deadZoneSemitones = natFactor * 0.08; // hasta ±8 cents con naturalness=100%
+    const deadZoneSemitones = natFactor * 0.035; // hasta ±3.5 cents con naturalness=100%
     let effectiveDelta = errorSemitones;
     if (Math.abs(effectiveDelta) <= deadZoneSemitones) {
       effectiveDelta = 0;

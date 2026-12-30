@@ -510,7 +510,13 @@ pub fn start_live_audio_session(
                         mmcss_done = true;
                     }
                     for frame in data.chunks(in_ch) {
-                        ring_tx.push_sample(frame[0]);
+                        // Sumar entrada 1 + entrada 2 (Scarlett Solo XLR ch0 / Line ch1) para nunca perder señal de micrófono
+                        let s = if in_ch >= 2 {
+                            (frame[0] + frame[1]).clamp(-1.0, 1.0)
+                        } else {
+                            frame[0]
+                        };
+                        ring_tx.push_sample(s);
                     }
                 },
                 move |err| {

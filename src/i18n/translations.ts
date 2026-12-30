@@ -17,6 +17,7 @@ export interface KantokTranslations {
   labMode: string;
   backToKantok: string;
   voicePresetLabel: string;
+  presetSmartVoice: string;
   presetNatural: string;
   presetStudio: string;
   presetLive: string;
@@ -121,6 +122,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     labMode: 'Lab',
     backToKantok: 'Volver a KANTOK',
     voicePresetLabel: 'Voz',
+    presetSmartVoice: 'Smart Voice',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
     presetLive: 'Live',
@@ -139,7 +141,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     bluetoothHint:
       'Consejo: los auriculares cableados ofrecen menor latencia que Bluetooth al cantar en vivo.',
     feedbackMutedWarning:
-      'Se silenció automáticamente la monitorización vocal para evitar acople acústico. Usa auriculares antes de reactivarla.',
+      'Protección anti-acople adaptativa activa: se atenuó temporalmente la frecuencia conflictiva y se recuperará automáticamente.',
     micConsentHint:
       'Al activar el micrófono se habilita el procesamiento vocal automático local con protección anti-acople.',
     readyToSing: 'Lista para cantar',
@@ -234,6 +236,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     labMode: 'Lab',
     backToKantok: 'Back to KANTOK',
     voicePresetLabel: 'Voice',
+    presetSmartVoice: 'Smart Voice',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
     presetLive: 'Live',
@@ -252,7 +255,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     bluetoothHint:
       'Tip: wired headphones provide lower latency than Bluetooth while singing live.',
     feedbackMutedWarning:
-      'Vocal monitoring was automatically muted to prevent acoustic feedback. Use headphones before re-enabling.',
+      'Adaptive feedback protection active: problematic frequency attenuated temporarily and will auto-recover.',
     micConsentHint:
       'Enabling the microphone automatically activates local vocal assistance with acoustic feedback protection.',
     readyToSing: 'Ready to sing',
@@ -346,6 +349,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     labMode: 'Lab',
     backToKantok: 'Voltar para KANTOK',
     voicePresetLabel: 'Voz',
+    presetSmartVoice: 'Smart Voice',
     presetNatural: 'Natural',
     presetStudio: 'Studio',
     presetLive: 'Live',
@@ -364,7 +368,7 @@ export const TRANSLATIONS: Record<KantokLocale, KantokTranslations> = {
     bluetoothHint:
       'Dica: fones com fio oferecem menor latência que Bluetooth ao cantar ao vivo.',
     feedbackMutedWarning:
-      'A monitorização vocal foi silenciada automaticamente para evitar microfonia. Use fones de ouvido antes de reativar.',
+      'Proteção adaptativa contra microfonia ativa: a frequência crítica foi atenuada temporariamente com recuperação automática.',
     micConsentHint:
       'Ao ativar o microfone, o processamento vocal automático local é ligado com proteção contra microfonia.',
     readyToSing: 'Pronta para cantar',

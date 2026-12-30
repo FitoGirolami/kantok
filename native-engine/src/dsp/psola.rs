@@ -142,6 +142,7 @@ pub struct KantokPsolaEngine {
     last_epoch_pos: f32,
     wet_mix: f32,
     active_mix: f32,
+    voiced_hold_hops: u32,
 
     melody_hint_midi: Option<f32>,
     melody_hint_conf: f32,
@@ -176,6 +177,7 @@ impl KantokPsolaEngine {
             last_epoch_pos: 0.0,
             wet_mix: 0.0,
             active_mix: 0.0,
+            voiced_hold_hops: 0,
             melody_hint_midi: None,
             melody_hint_conf: 0.0,
         };
@@ -292,7 +294,7 @@ impl KantokPsolaEngine {
             &self.yin_frame_down,
             YinConfig {
                 sample_rate: self.sample_rate * 0.5,
-                threshold: 0.14,
+                threshold: 0.16,
                 min_freq: self.min_freq,
                 max_freq: 950.0,
                 min_rms,
@@ -302,21 +304,24 @@ impl KantokPsolaEngine {
 
         let hop_sec = self.yin_hop as f32 / self.sample_rate;
 
-        let Some(mut freq) = est.frequency else {
+        // Umbral calibrado para voz humana real con retorno de monitores (clarity >= 0.66),
+        // manteniendo bypass limpio en consonantes fricativas/ruido blanco (clarity < 0.58)
+        // y retención suave (histéresis ~50 ms) para evitar cortes mid-vocal.
+        let voiced_ok = est.frequency.is_some() && est.clarity >= 0.66;
+        if !voiced_ok {
+            if self.voiced_hold_hops > 0 {
+                self.voiced_hold_hops -= 1;
+                // Mantener seguimiento actual brevemente durante micro-transitorios sin perder afinación
+                return;
+            }
             self.current_freq_hz = None;
             self.target_freq_hz = None;
             self.applied_cents = 0.0;
-            self.smoothed_ratio += (1.0 - self.smoothed_ratio) * 0.25;
-            return;
-        };
-
-        if est.clarity < 0.84 {
-            self.current_freq_hz = None;
-            self.target_freq_hz = None;
-            self.applied_cents = 0.0;
-            self.smoothed_ratio += (1.0 - self.smoothed_ratio) * 0.25;
+            self.smoothed_ratio += (1.0 - self.smoothed_ratio) * 0.20;
             return;
         }
+        let mut freq = est.frequency.unwrap();
+        self.voiced_hold_hops = ((0.050 / hop_sec).round() as u32).clamp(6, 22);
 
         if let Some(prev_f) = self.current_freq_hz {
             let ratio_to_prev = freq / prev_f;
@@ -348,7 +353,8 @@ impl KantokPsolaEngine {
         let preserved_vibrato = vibrato_offset * nat_factor;
 
         let error_semitones = target_midi + preserved_vibrato - detected_midi;
-        let dead_zone = nat_factor * 0.08;
+        // Zona muerta muy sutil (hasta ±3.5 cents con naturalness=100%) para corrección audible y musical
+        let dead_zone = nat_factor * 0.035;
         let mut effective_delta = error_semitones;
         if effective_delta.abs() <= dead_zone {
             effective_delta = 0.0;
@@ -482,7 +488,7 @@ impl KantokPsolaEngine {
 
             let want_psola = is_effect_active
                 && self.current_freq_hz.is_some()
-                && (self.smoothed_ratio - 1.0).abs() > 0.002;
+                && (self.smoothed_ratio - 1.0).abs() > 0.001;
             let target_wet = if want_psola { 1.0 } else { 0.0 };
             if self.wet_mix < target_wet {
                 self.wet_mix = (self.wet_mix + ramp_step).min(target_wet);

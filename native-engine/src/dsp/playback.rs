@@ -159,8 +159,16 @@ struct RawVocalMatchTargets {
     air_gain_db: Option<f32>,
     #[serde(alias = "deEsserMaxCutDb", alias = "de_esser_max_cut_db")]
     de_esser_max_cut_db: Option<f32>,
+    #[serde(alias = "compressorThresholdDb", alias = "compressor_threshold_db")]
+    compressor_threshold_db: Option<f32>,
+    #[serde(alias = "compressorRatio", alias = "compressor_ratio")]
+    compressor_ratio: Option<f32>,
     #[serde(alias = "saturationDrive", alias = "saturation_drive")]
     saturation_drive: Option<f32>,
+    #[serde(alias = "reverbWet", alias = "reverb_wet")]
+    reverb_wet: Option<f32>,
+    #[serde(alias = "reverbDecaySec", alias = "reverb_decay_sec")]
+    reverb_decay_sec: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -338,8 +346,20 @@ pub fn load_rockvox_package_offline(
                 if let Some(v) = t.de_esser_max_cut_db {
                     vocal_match_targets.de_esser_max_cut_db = v;
                 }
+                if let Some(v) = t.compressor_threshold_db {
+                    vocal_match_targets.compressor_threshold_db = v;
+                }
+                if let Some(v) = t.compressor_ratio {
+                    vocal_match_targets.compressor_ratio = v;
+                }
                 if let Some(v) = t.saturation_drive {
                     vocal_match_targets.saturation_drive = v;
+                }
+                if let Some(v) = t.reverb_wet {
+                    vocal_match_targets.reverb_wet = v;
+                }
+                if let Some(v) = t.reverb_decay_sec {
+                    vocal_match_targets.reverb_decay_sec = v;
                 }
             }
         }

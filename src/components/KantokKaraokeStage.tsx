@@ -50,7 +50,7 @@ import type {
 import { KantokLogo } from './KantokLogo';
 import { SongPickerModal, type PreparationStage } from './SongPickerModal';
 
-export type SimpleVoicePreset = 'natural' | 'studio' | 'live' | 'intensa';
+export type SimpleVoicePreset = 'smart_voice' | 'natural' | 'studio' | 'live' | 'intensa';
 
 interface KantokKaraokeStageProps {
   locale: KantokLocale;
@@ -752,17 +752,17 @@ export function KantokKaraokeStage({
                   <span className="k-presets-label">{t.voicePresetLabel}</span>
                   <button
                     type="button"
+                    className={simplePreset === 'smart_voice' || simplePreset === 'studio' ? 'active' : ''}
+                    onClick={() => onSimplePresetChange('smart_voice')}
+                  >
+                    {t.presetSmartVoice}
+                  </button>
+                  <button
+                    type="button"
                     className={simplePreset === 'natural' ? 'active' : ''}
                     onClick={() => onSimplePresetChange('natural')}
                   >
                     {t.presetNatural}
-                  </button>
-                  <button
-                    type="button"
-                    className={simplePreset === 'studio' ? 'active' : ''}
-                    onClick={() => onSimplePresetChange('studio')}
-                  >
-                    {t.presetStudio}
                   </button>
                   <button
                     type="button"
@@ -838,7 +838,7 @@ export function KantokKaraokeStage({
             )}
 
             <div className="kantok-notice-bar">
-              {safety.feedbackAutoMuteCount > 0 && (
+              {safety.feedbackRiskDetected && (
                 <div className="kantok-pill-notice warn">
                   <AlertTriangle size={14} />
                   <span>{t.feedbackMutedWarning}</span>

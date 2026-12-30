@@ -314,16 +314,13 @@ pub fn run_full_benchmark_report() -> NativeBenchmarkReport {
 
     let pitch_tests = run_pitch_accuracy_suite(sr);
 
-    // Verificar FeedbackGuard real con acople sostenido a 2800 Hz
+    // Verificar FeedbackGuard adaptativo real con acople sostenido a 2800 Hz (debe desplegar notch y suprimir)
     let mut fg = FeedbackGuard::new(sr as f32);
-    let mut fg_tripped = false;
-    for i in 0..24000 {
+    for i in 0..28800 {
         let t = i as f32 / sr as f32;
-        if !fg.analyze_sample(0.55 * (2.0 * PI * 2800.0 * t).sin()) {
-            fg_tripped = true;
-            break;
-        }
+        let _ = fg.process_sample(0.45 * (2.0 * PI * 2800.0 * t).sin());
     }
+    let fg_tripped = fg.status.active_notch_count >= 1;
 
     // Verificar bypass real a intensidad 0%
     let mut cfg0 = PitchConfig::default();

@@ -1,10 +1,12 @@
-//! KANTOK Vocal Match Nativo — Cadena IIR cero-lookahead y cero asignaciones.
+//! KANTOK Vocal Match Nativo — Cadena IIR cero-lookahead + Reverberación algorítmica Schroeder
+//! (100% preasignada, cero asignaciones en RT, 0.00 ms añadidos a la señal directa).
 //!
-//! Input -> HPF (85 Hz) -> EQ 4 bandas (240 / 550 / 3200 / 10000 Hz)
-//!       -> De-Esser dinámico (6800 Hz sidechain)
-//!       -> Compresor vocal 0-lookahead (desactivado en modo Live para mínima latencia/coloración)
-//!       -> Saturación armónica suave (opcional)
-//!       -> Soft-knee brickwall limiter (-0.8 dBFS, 0.00 ms lookahead) -> Output
+//! Input -> HPF (per-song) -> EQ 4 bandas (Warmth / LowMid / Presence / Air)
+//!       -> De-Esser dinámico (6.8 kHz)
+//!       -> Compresor vocal 0-lookahead (umbral y ratio desde vocal_match.json)
+//!       -> Saturación armónica cálida paralela
+//!       -> Reverberación vocal paralela adaptada al tema (4 comb + 2 allpass, 0.00 ms dry latency)
+//!       -> Limitador soft-knee brickwall (-0.8 dBFS) -> Output
 
 use std::f32::consts::PI;
 
@@ -86,11 +88,99 @@ impl Biquad {
 
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        // Direct Form II Transposed (estabilidad numérica excelente en float32)
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
         y
+    }
+}
+
+/// Reverberación vocal Schroeder/Freeverb preasignada (0 asignaciones, 0.00 ms latencia dry).
+struct FixedComb<const N: usize> {
+    buf: [f32; N],
+    idx: usize,
+    lp: f32,
+}
+
+impl<const N: usize> FixedComb<N> {
+    fn new() -> Self {
+        Self {
+            buf: [0.0; N],
+            idx: 0,
+            lp: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
+        let out = self.buf[self.idx];
+        self.lp = out * (1.0 - damp) + self.lp * damp;
+        self.buf[self.idx] = x + self.lp * feedback;
+        self.idx += 1;
+        if self.idx >= N {
+            self.idx = 0;
+        }
+        out
+    }
+}
+
+struct FixedAllpass<const N: usize> {
+    buf: [f32; N],
+    idx: usize,
+}
+
+impl<const N: usize> FixedAllpass<N> {
+    fn new() -> Self {
+        Self {
+            buf: [0.0; N],
+            idx: 0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32) -> f32 {
+        let buf_out = self.buf[self.idx];
+        let y = -x + buf_out;
+        self.buf[self.idx] = x + buf_out * 0.5;
+        self.idx += 1;
+        if self.idx >= N {
+            self.idx = 0;
+        }
+        y
+    }
+}
+
+struct VocalPlateReverb {
+    c1: FixedComb<1237>,
+    c2: FixedComb<1399>,
+    c3: FixedComb<1559>,
+    c4: FixedComb<1721>,
+    ap1: FixedAllpass<263>,
+    ap2: FixedAllpass<577>,
+}
+
+impl VocalPlateReverb {
+    fn new() -> Self {
+        Self {
+            c1: FixedComb::new(),
+            c2: FixedComb::new(),
+            c3: FixedComb::new(),
+            c4: FixedComb::new(),
+            ap1: FixedAllpass::new(),
+            ap2: FixedAllpass::new(),
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32, decay_sec: f32) -> f32 {
+        let fb = (0.70 + (decay_sec.clamp(0.6, 2.4) - 0.6) * 0.085).clamp(0.68, 0.86);
+        let damp = 0.34;
+        let sum = self.c1.process(x, fb, damp)
+            + self.c2.process(x, fb, damp)
+            + self.c3.process(x, fb, damp)
+            + self.c4.process(x, fb, damp);
+        let d1 = self.ap1.process(sum * 0.25);
+        self.ap2.process(d1)
     }
 }
 
@@ -102,19 +192,27 @@ pub struct VocalMatchTargets {
     pub presence_gain_db: f32,
     pub air_gain_db: f32,
     pub de_esser_max_cut_db: f32,
+    pub compressor_threshold_db: f32,
+    pub compressor_ratio: f32,
     pub saturation_drive: f32,
+    pub reverb_wet: f32,
+    pub reverb_decay_sec: f32,
 }
 
 impl Default for VocalMatchTargets {
     fn default() -> Self {
         Self {
-            high_pass_hz: 85.0,
+            high_pass_hz: 90.0,
             warmth_gain_db: 1.4,
-            low_mid_gain_db: -1.2,
-            presence_gain_db: 2.6,
-            air_gain_db: 1.5,
-            de_esser_max_cut_db: 5.5,
+            low_mid_gain_db: -1.0,
+            presence_gain_db: 2.8,
+            air_gain_db: 1.6,
+            de_esser_max_cut_db: 5.0,
+            compressor_threshold_db: -16.0,
+            compressor_ratio: 3.2,
             saturation_drive: 0.14,
+            reverb_wet: 0.24,
+            reverb_decay_sec: 1.45,
         }
     }
 }
@@ -124,6 +222,7 @@ pub struct VocalMatchConfig {
     pub enabled: bool,
     pub intensity: f32,          // 0..100
     pub compression_amount: f32, // 0..100
+    pub reverb_amount: f32,      // 0..100
     pub live_mode: bool,
 }
 
@@ -131,8 +230,9 @@ impl Default for VocalMatchConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            intensity: 60.0,
-            compression_amount: 0.0,
+            intensity: 80.0,
+            compression_amount: 55.0,
+            reverb_amount: 24.0,
             live_mode: true,
         }
     }
@@ -149,13 +249,12 @@ pub struct VocalMatchDsp {
     eq_presence: Biquad,
     eq_air: Biquad,
 
-    // De-Esser dinámico sin FFT (bandpass 6.8 kHz + detector de envolvente)
     sibilance_bp: Biquad,
     sibilance_env: f32,
     body_env: f32,
 
-    // Compresor vocal 0-lookahead (envolvente RMS rápida)
     comp_env: f32,
+    reverb: VocalPlateReverb,
     limiter_reduction_db: f32,
 }
 
@@ -174,6 +273,7 @@ impl VocalMatchDsp {
             sibilance_env: 0.0,
             body_env: 0.0,
             comp_env: 0.0,
+            reverb: VocalPlateReverb::new(),
             limiter_reduction_db: 0.0,
         };
         dsp.sibilance_bp.set_bandpass(sample_rate, 6800.0, 2.2);
@@ -197,8 +297,11 @@ impl VocalMatchDsp {
         } else {
             0.0
         };
-        self.hpf
-            .set_highpass(self.sample_rate, self.targets.high_pass_hz.clamp(60.0, 140.0), 0.707);
+        self.hpf.set_highpass(
+            self.sample_rate,
+            self.targets.high_pass_hz.clamp(70.0, 140.0),
+            0.707,
+        );
         self.eq_warmth.set_peaking(
             self.sample_rate,
             240.0,
@@ -229,7 +332,6 @@ impl VocalMatchDsp {
         self.limiter_reduction_db
     }
 
-    /// Limitador soft-knee brickwall a -0.8 dBFS (0.00 ms lookahead, 0 asignaciones).
     #[inline]
     pub fn soft_limit(x: f32) -> f32 {
         const CEILING: f32 = 0.912; // -0.8 dBFS
@@ -246,16 +348,16 @@ impl VocalMatchDsp {
 
     #[inline]
     pub fn process_sample(&mut self, input: f32) -> f32 {
-        // Siempre aplicar HPF de seguridad (limpia rumble DC/viento)
         let mut x = self.hpf.process(input);
 
         if self.config.enabled && self.config.intensity > 0.001 {
+            let int_f = (self.config.intensity / 100.0).clamp(0.0, 1.0);
             x = self.eq_warmth.process(x);
             x = self.eq_low_mid.process(x);
             x = self.eq_presence.process(x);
             x = self.eq_air.process(x);
 
-            // De-Esser reactivo (resta proporcional de banda 6.8 kHz cuando sibilancia supera umbral)
+            // De-Esser dinámico 6.8 kHz
             let sib = self.sibilance_bp.process(x);
             let sib_abs = sib.abs();
             let body_abs = x.abs();
@@ -265,37 +367,47 @@ impl VocalMatchDsp {
             if self.sibilance_env > 0.025 && self.sibilance_env > self.body_env * 0.32 {
                 let excess = ((self.sibilance_env / (self.body_env + 1e-4)) - 0.32).clamp(0.0, 1.0);
                 let max_cut = (self.targets.de_esser_max_cut_db / 12.0).clamp(0.0, 0.65);
-                let atten = excess * max_cut * (self.config.intensity / 100.0);
-                x -= sib * atten;
+                x -= sib * (excess * max_cut * int_f);
             }
 
-            // En modos Studio/Natural/Intensa: compresión suave 0-lookahead + saturación armónica sutil
-            if !self.config.live_mode && self.config.compression_amount > 1.0 {
+            // Compresor vocal cero-lookahead (opera incluso en Smart Voice / Live con 0.00 ms de retardo)
+            if self.config.compression_amount > 1.0 {
                 let comp_f = (self.config.compression_amount / 100.0).clamp(0.0, 1.0);
                 let ax = x.abs();
-                let atk = 0.012;
-                let rel = 0.0004;
+                let atk = 0.014;
+                let rel = 0.0005;
                 if ax > self.comp_env {
                     self.comp_env += (ax - self.comp_env) * atk;
                 } else {
                     self.comp_env += (ax - self.comp_env) * rel;
                 }
-                let thresh = 0.25 - comp_f * 0.12;
+                let base_thresh = 10.0f32.powf(self.targets.compressor_threshold_db.clamp(-24.0, -8.0) / 20.0);
+                let thresh = (base_thresh * (1.15 - comp_f * 0.35)).clamp(0.06, 0.38);
                 if self.comp_env > thresh {
-                    let ratio = 1.0 + comp_f * 3.5;
+                    let ratio = 1.0 + (self.targets.compressor_ratio.clamp(1.5, 6.0) - 1.0) * comp_f;
                     let over = self.comp_env / thresh;
                     let gain = over.powf((1.0 / ratio) - 1.0);
-                    x *= gain * (1.0 + comp_f * 0.25);
+                    // Make-up gain musical moderado para presencia clara en monitores
+                    x *= gain * (1.0 + comp_f * 0.35);
                 }
 
-                // Saturación armónica moderada paralela
-                let drive = (self.targets.saturation_drive * (self.config.intensity / 100.0))
-                    .clamp(0.0, 0.30);
+                // Saturación armónica cálida paralela
+                let drive = (self.targets.saturation_drive * int_f).clamp(0.0, 0.28);
                 if drive > 0.005 {
-                    let k = 1.0 + drive * 4.5;
+                    let k = 1.0 + drive * 4.2;
                     let sat = (k * x).tanh() / k.tanh();
-                    x = x * (1.0 - drive * 0.4) + sat * (drive * 0.4);
+                    x = x * (1.0 - drive * 0.35) + sat * (drive * 0.35);
                 }
+            }
+
+            // Reverberación paralela adaptada al tema (0.00 ms añadidos a la señal directa, segura para monitores)
+            if self.config.reverb_amount > 1.0 {
+                let rev_scale = (self.config.reverb_amount / 100.0).clamp(0.0, 1.0);
+                let song_wet = self.targets.reverb_wet.clamp(0.08, 0.35);
+                // Tope seguro de reverb (0.26) para dar espacio profesional sin excitar acoples en altavoces
+                let eff_wet = (song_wet * rev_scale * 1.15).clamp(0.0, 0.26);
+                let rev_tail = self.reverb.process(x, self.targets.reverb_decay_sec);
+                x += rev_tail * eff_wet;
             }
         }
 
@@ -320,5 +432,29 @@ mod tests {
             let y = VocalMatchDsp::soft_limit(level);
             assert!(y.abs() <= 0.913, "limiter exceeded ceiling: {y}");
         }
+    }
+
+    #[test]
+    fn vocal_reverb_produces_audible_tail_after_impulse() {
+        let mut dsp = VocalMatchDsp::new(48000.0);
+        dsp.update_config(VocalMatchConfig {
+            enabled: true,
+            intensity: 80.0,
+            compression_amount: 55.0,
+            reverb_amount: 30.0,
+            live_mode: true,
+        });
+        let _ = dsp.process_sample(0.6);
+        let mut tail_energy = 0.0f32;
+        for i in 1..6000 {
+            let y = dsp.process_sample(0.0);
+            if i > 1200 {
+                tail_energy += y * y;
+            }
+        }
+        assert!(
+            tail_energy > 1e-4,
+            "La reverberación adaptada debe generar cola audible (energy={tail_energy})"
+        );
     }
 }

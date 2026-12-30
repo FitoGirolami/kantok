@@ -31,11 +31,22 @@ describe('KANTOK Fase III — Internacionalización (ES / EN / PT)', () => {
 });
 
 describe('KANTOK Fase III — Presets simplificados y metadatos públicos', () => {
-  it('expone los presets base para Natural, Studio (Rock Studio) e Intensa', () => {
+  it('expone Smart Voice por defecto (75–80%, 25–40 ms) junto a Natural, Studio e Intensa', () => {
     const ids = KANTOK_VOICE_PRESETS.map((p) => p.id);
+    expect(ids[0]).toBe('smart_voice');
     expect(ids).toContain('natural');
     expect(ids).toContain('rock_studio');
     expect(ids).toContain('intensa');
+
+    const smart = KANTOK_VOICE_PRESETS.find((p) => p.id === 'smart_voice')!;
+    expect(smart.pitch.enabled).toBe(true);
+    expect(smart.pitch.intensity).toBeGreaterThanOrEqual(75);
+    expect(smart.pitch.intensity).toBeLessThanOrEqual(80);
+    expect(smart.pitch.retuneSpeedMs).toBeGreaterThanOrEqual(25);
+    expect(smart.pitch.retuneSpeedMs).toBeLessThanOrEqual(40);
+    expect(smart.pitch.liveMode).toBe(true);
+    expect(smart.fx.vocalMatchEnabled).toBe(true);
+    expect(smart.fx.reverbAmount).toBeGreaterThan(0);
 
     const studio = KANTOK_VOICE_PRESETS.find((p) => p.id === 'rock_studio')!;
     expect(studio.pitch.enabled).toBe(true);

@@ -65,12 +65,17 @@ export class AudioLabEngine {
   private ctx: AudioContext | null = null;
   private workletLoaded = false;
 
-  // Nodos de entrada de micrófono
+  // Nodos de entrada de micrófono + supresor adaptativo de acoples (3 filtros notch Q=14 + atenuación progresiva)
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private micHighPass: BiquadFilterNode | null = null;
   private micGain: GainNode | null = null;
   private micAnalyser: AnalyserNode | null = null;
+  private feedbackNotches: BiquadFilterNode[] = [];
+  private feedbackNotchFreqs: number[] = [0, 0, 0];
+  private feedbackNotchExpiresMs: number[] = [0, 0, 0];
+  private feedbackDuckGain: GainNode | null = null;
+  private emergencyRecoveryUntilMs = 0;
 
   // Rama vocal de monitorización con limitador (estándar + bypass sin lookahead en Modo Live)
   private vocalLimiter: DynamicsCompressorNode | null = null;
@@ -98,21 +103,23 @@ export class AudioLabEngine {
     mode: 'melody',
     key: 'E',
     scale: 'minor',
-    intensity: 72,
-    retuneSpeedMs: 65,
-    naturalness: 62,
+    intensity: 78,
+    retuneSpeedMs: 32,
+    naturalness: 44,
     octaveAdapt: true,
     formantPreserve: true,
     noiseGateDb: -48,
-    latencyCompensationMs: 28,
+    latencyCompensationMs: 14,
+    liveMode: true,
   };
 
   private kantokFxConfig: KantokVoiceFxConfig = {
     vocalMatchEnabled: true,
-    vocalMatchIntensity: 75,
-    reverbAmount: 28,
-    compressionAmount: 62,
+    vocalMatchIntensity: 80,
+    reverbAmount: 24,
+    compressionAmount: 55,
     abMode: 'processed',
+    liveMode: true,
   };
 
   private vocalMatchProfile: VocalMatchProfile = createDefaultRockVocalMatchProfile();
@@ -294,9 +301,26 @@ export class AudioLabEngine {
     this.vocalMatchChain.setProfile(this.vocalMatchProfile);
     this.vocalMatchChain.setFxConfig(this.kantokFxConfig);
 
+    // 3 filtros notch dinámicos (inactivos como allpass hasta detectar acople puro >= 720 Hz) + ducking suave
+    this.feedbackNotches = [0, 1, 2].map(() => {
+      const n = this.ctx!.createBiquadFilter();
+      n.type = 'allpass';
+      n.frequency.value = 2000;
+      n.Q.value = 14;
+      return n;
+    });
+    this.feedbackNotchFreqs = [0, 0, 0];
+    this.feedbackNotchExpiresMs = [0, 0, 0];
+    this.feedbackDuckGain = this.ctx.createGain();
+    this.feedbackDuckGain.gain.value = 1.0;
+
     this.micHighPass.connect(this.micGain);
     this.micGain.connect(this.micAnalyser);
-    this.micAnalyser.connect(this.vocalChainInput);
+    this.micAnalyser.connect(this.feedbackNotches[0]);
+    this.feedbackNotches[0].connect(this.feedbackNotches[1]);
+    this.feedbackNotches[1].connect(this.feedbackNotches[2]);
+    this.feedbackNotches[2].connect(this.feedbackDuckGain);
+    this.feedbackDuckGain.connect(this.vocalChainInput);
 
     // Rama A (Original Dry directa sin corrección ni efectos)
     this.vocalChainInput.connect(this.dryAbGain);
@@ -772,6 +796,15 @@ export class AudioLabEngine {
     };
     if (!enabled) {
       this.feedbackGuard.reset();
+      this.emergencyRecoveryUntilMs = 0;
+      this.feedbackNotchFreqs = [0, 0, 0];
+      this.feedbackNotchExpiresMs = [0, 0, 0];
+      for (const notch of this.feedbackNotches) {
+        notch.type = 'allpass';
+      }
+      if (this.ctx && this.feedbackDuckGain) {
+        this.feedbackDuckGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.02);
+      }
     }
     if (this.ctx && this.monitorGain) {
       // Rampa suave de 20 ms para evitar clics audibles al conmutar monitorización
@@ -1238,7 +1271,7 @@ export class AudioLabEngine {
         }
       }
 
-      // Verificar saturación y acople cada ~70 ms
+      // Verificar saturación y protección anti-acople adaptativa cada ~70 ms (sin cortes permanentes)
       const nowPerf = performance.now();
       if (nowPerf - this.lastFeedbackCheckMs >= 70 && this.micAnalyser) {
         this.lastFeedbackCheckMs = nowPerf;
@@ -1250,6 +1283,7 @@ export class AudioLabEngine {
           fftSize: this.micAnalyser.fftSize,
           micPeakDb: micStats.peakDb,
           monitoringEnabled: this.safety.monitoringEnabled,
+          speakerMode: true,
         });
 
         const clippingMic = micStats.peakDb >= -0.8;
@@ -1258,28 +1292,77 @@ export class AudioLabEngine {
           ? Number(this.vocalLimiter.reduction.toFixed(1))
           : 0;
 
+        // Liberar filtros notch expirados cuando desapareció el riesgo
+        for (let i = 0; i < this.feedbackNotches.length; i++) {
+          if (this.feedbackNotchFreqs[i] > 0 && nowPerf > this.feedbackNotchExpiresMs[i]) {
+            this.feedbackNotches[i].type = 'allpass';
+            this.feedbackNotchFreqs[i] = 0;
+            this.feedbackNotchExpiresMs[i] = 0;
+          }
+        }
+
         let changed =
           clippingMic !== this.safety.clippingMic ||
           clippingMaster !== this.safety.clippingMaster ||
           fb.howlingDetected !== this.safety.feedbackRiskDetected ||
           Math.abs(limiterReductionDb - this.safety.limiterReductionDb) >= 0.5;
 
-        if (fb.shouldAutoMute && this.safety.monitoringEnabled) {
-          this.safety = {
-            ...this.safety,
-            monitoringEnabled: false,
-            feedbackRiskDetected: true,
-            feedbackFrequencyHz: fb.peakFrequencyHz ? Math.round(fb.peakFrequencyHz) : null,
-            feedbackAutoMuteCount: this.safety.feedbackAutoMuteCount + 1,
-            clippingMic,
-            clippingMaster,
-            limiterReductionDb,
-          };
-          if (this.monitorGain) {
-            this.monitorGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.005);
+        if (this.safety.monitoringEnabled && this.feedbackDuckGain) {
+          const ctxNow = this.ctx.currentTime;
+          if (nowPerf < this.emergencyRecoveryUntilMs) {
+            this.feedbackDuckGain.gain.setTargetAtTime(0, ctxNow, 0.008);
+          } else if (fb.action === 'emergency_mute') {
+            // Emergencia real (> -1.2 dBFS sostenido): atenuación temporal 2.0 s con recuperación automática
+            this.emergencyRecoveryUntilMs = nowPerf + 2000;
+            this.feedbackDuckGain.gain.setTargetAtTime(0, ctxNow, 0.005);
+            if (fb.peakFrequencyHz) {
+              this.deployAdaptiveFeedbackNotch(fb.peakFrequencyHz, nowPerf);
+            }
+            this.feedbackGuard.reset();
+            this.safety = {
+              ...this.safety,
+              feedbackRiskDetected: true,
+              feedbackFrequencyHz: fb.peakFrequencyHz ? Math.round(fb.peakFrequencyHz) : null,
+              feedbackAutoMuteCount: this.safety.feedbackAutoMuteCount + 1,
+              clippingMic,
+              clippingMaster,
+              limiterReductionDb,
+            };
+            changed = true;
+          } else if (fb.action === 'notch_and_duck') {
+            // Etapa adaptativa: filtro notch estrecho Q=14 + reducción suave de ganancia sin cortar la voz
+            if (fb.peakFrequencyHz) {
+              this.deployAdaptiveFeedbackNotch(fb.peakFrequencyHz, nowPerf);
+            }
+            this.feedbackDuckGain.gain.setTargetAtTime(
+              Math.max(0.28, Math.min(1.0, fb.targetGainMultiplier)),
+              ctxNow,
+              0.04
+            );
+            this.safety = {
+              ...this.safety,
+              feedbackRiskDetected: true,
+              feedbackFrequencyHz: fb.peakFrequencyHz ? Math.round(fb.peakFrequencyHz) : null,
+              clippingMic,
+              clippingMaster,
+              limiterReductionDb,
+            };
+            changed = true;
+          } else {
+            // Sin riesgo: recuperar progresivamente la ganancia vocal normal hasta 1.0
+            const recoverGain = Math.max(0.4, Math.min(1.0, fb.targetGainMultiplier));
+            this.feedbackDuckGain.gain.setTargetAtTime(recoverGain, ctxNow, 0.35);
+            if (changed) {
+              this.safety = {
+                ...this.safety,
+                clippingMic,
+                clippingMaster,
+                feedbackRiskDetected: fb.howlingDetected,
+                feedbackFrequencyHz: fb.peakFrequencyHz ? Math.round(fb.peakFrequencyHz) : null,
+                limiterReductionDb,
+              };
+            }
           }
-          this.feedbackGuard.reset();
-          changed = true;
         } else if (changed) {
           this.safety = {
             ...this.safety,
@@ -1298,6 +1381,41 @@ export class AudioLabEngine {
     };
 
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  private deployAdaptiveFeedbackNotch(freqHz: number, nowPerf: number): void {
+    if (!this.ctx || this.feedbackNotches.length === 0) return;
+    const clampedHz = Math.max(700, Math.min(this.ctx.sampleRate * 0.42, freqHz));
+    const expiresAt = nowPerf + 8000;
+
+    // 1. Si ya hay un notch cercano (±5%), renovar su vigencia sin ocupar otro slot
+    for (let i = 0; i < this.feedbackNotches.length; i++) {
+      const existing = this.feedbackNotchFreqs[i];
+      if (existing > 0 && Math.abs(existing - clampedHz) / existing < 0.05) {
+        this.feedbackNotchExpiresMs[i] = expiresAt;
+        return;
+      }
+    }
+
+    // 2. Buscar slot libre o el más antiguo próximo a expirar
+    let slot = this.feedbackNotchFreqs.findIndex((f) => f === 0);
+    if (slot === -1) {
+      let oldestExp = Infinity;
+      slot = 0;
+      for (let i = 0; i < this.feedbackNotchExpiresMs.length; i++) {
+        if (this.feedbackNotchExpiresMs[i] < oldestExp) {
+          oldestExp = this.feedbackNotchExpiresMs[i];
+          slot = i;
+        }
+      }
+    }
+
+    const filter = this.feedbackNotches[slot];
+    filter.type = 'notch';
+    filter.Q.setTargetAtTime(14, this.ctx.currentTime, 0.01);
+    filter.frequency.setTargetAtTime(clampedHz, this.ctx.currentTime, 0.01);
+    this.feedbackNotchFreqs[slot] = clampedHz;
+    this.feedbackNotchExpiresMs[slot] = expiresAt;
   }
 
   private readAnalyserLevels(

@@ -110,6 +110,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     this.lastEpochPos = 0;
     this.wetMix = 0;
     this.activeMix = 0;
+    this.voicedHoldHops = 0;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -228,7 +229,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
 
     let tauEst = -1;
     for (let tau = minLag; tau <= maxLag; tau++) {
-      if (yin[tau] < 0.14) {
+      if (yin[tau] < 0.16) {
         while (tau + 1 <= maxLag && yin[tau + 1] < yin[tau]) tau++;
         tauEst = tau;
         break;
@@ -243,7 +244,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
           bestTau = tau;
         }
       }
-      if (bestTau !== -1 && minVal < 0.22) tauEst = bestTau;
+      if (bestTau !== -1 && minVal < 0.34) tauEst = bestTau;
       else return { freq: null, clarity: Math.max(0, 1 - minVal) };
     }
 
@@ -269,14 +270,19 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     const est = this.detectYinFast();
     const hopSec = this.yinHop / sampleRate;
 
-    if (est.freq === null || est.clarity < 0.84) {
+    if (est.freq === null || est.clarity < 0.66) {
+      if (this.voicedHoldHops > 0) {
+        this.voicedHoldHops--;
+        return;
+      }
       this.currentFreqHz = null;
       this.targetFreqHz = null;
       this.appliedCents = 0;
       this.lastRefSource = 'none';
-      this.smoothedRatio += (1.0 - this.smoothedRatio) * 0.25;
+      this.smoothedRatio += (1.0 - this.smoothedRatio) * 0.2;
       return;
     }
+    this.voicedHoldHops = Math.max(6, Math.min(22, Math.round(0.05 / hopSec)));
 
     let freq = est.freq;
     if (this.currentFreqHz !== null) {
@@ -325,7 +331,7 @@ class KantokPitchCorrectorWorklet extends AudioWorkletProcessor {
     const preservedVib = vibDelta * natFactor;
 
     let errSt = targetMidi + preservedVib - detectedMidi;
-    const deadZone = natFactor * 0.08;
+    const deadZone = natFactor * 0.035;
     if (Math.abs(errSt) <= deadZone) errSt = 0;
     else if (deadZone > 0) errSt -= Math.sign(errSt) * deadZone;
 

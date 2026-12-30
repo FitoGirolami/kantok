@@ -114,6 +114,7 @@ export class VocalMatchChain {
   // Limitador de salida de la cadena vocal (estándar con lookahead + rama Live 0 ms)
   private readonly outLimiter: DynamicsCompressorNode;
   private readonly stdOutGain: GainNode;
+  private readonly liveLevelDrive: GainNode;
   private readonly liveSoftLimiter: WaveShaperNode;
   private readonly liveOutGain: GainNode;
 
@@ -213,6 +214,9 @@ export class VocalMatchChain {
     this.stdOutGain = ctx.createGain();
     this.stdOutGain.gain.value = 1;
 
+    this.liveLevelDrive = ctx.createGain();
+    this.liveLevelDrive.gain.value = 1.0;
+
     this.liveSoftLimiter = ctx.createWaveShaper();
     this.liveSoftLimiter.oversample = 'none'; // 0.00 ms de latencia
     this.liveSoftLimiter.curve = createZeroLatencySafetyCurve();
@@ -257,8 +261,12 @@ export class VocalMatchChain {
     this.outLimiter.connect(this.stdOutGain);
     this.stdOutGain.connect(this.output);
 
-    // Rama B (Modo Live ultrabaja latencia): HPF + EQ 4 bandas + De-Esser -> Soft-Limiter 0 ms -> Salida
-    this.deEsserFilter.connect(this.liveSoftLimiter);
+    // Rama B (Modo Live / Smart Voice ultrabaja latencia):
+    // Dry 0.00 ms: HPF + EQ 4 bandas + De-Esser -> nivelación suave + Soft-Limiter 0 ms -> Salida
+    // Wet paralelo: reverberación adaptada al tema (0.00 ms sobre la voz seca) -> Soft-Limiter 0 ms
+    this.deEsserFilter.connect(this.liveLevelDrive);
+    this.liveLevelDrive.connect(this.liveSoftLimiter);
+    this.reverbTone.connect(this.liveSoftLimiter);
     this.liveSoftLimiter.connect(this.liveOutGain);
     this.liveOutGain.connect(this.output);
 
@@ -309,21 +317,23 @@ export class VocalMatchChain {
     this.satDryGain.gain.setTargetAtTime(1 - satMix * 0.5, now, 0.025);
     this.satWetGain.gain.setTargetAtTime(satMix, now, 0.025);
 
-    // 4. Reverberación (slider usuario 0..100% modulado por perfil)
+    // 4. Reverberación (slider usuario 0..100% modulado por perfil; en Live/Smart Voice acotada apta para altavoces)
+    const isLive = Boolean(this.fxConfig.liveMode);
     const revCtrl = Math.max(0, Math.min(1, this.fxConfig.reverbAmount / 100));
-    const revGain = revCtrl * (0.28 + t.reverbWet * 0.65);
+    const revGain = isLive
+      ? revCtrl * (0.2 + t.reverbWet * 0.48)
+      : revCtrl * (0.28 + t.reverbWet * 0.65);
     this.reverbSend.gain.setTargetAtTime(revGain, now, 0.03);
 
-    // 5. Delay corto sutil (activado con Vocal Match + reverb)
-    const isLive = Boolean(this.fxConfig.liveMode);
+    // 5. Delay corto sutil (activado en estudio con Vocal Match + reverb)
     this.delayNode.delayTime.setTargetAtTime(t.delayTimeMs / 1000, now, 0.04);
     const delayGain = isLive ? 0 : matchAmt * t.delayWet * (0.4 + revCtrl * 0.6);
     this.delaySend.gain.setTargetAtTime(delayGain, now, 0.03);
 
-    // En modo Live se silencian los envíos de reverb/delay y se usa la rama 0 ms (ahorra ~13.5 ms)
-    if (isLive) {
-      this.reverbSend.gain.setTargetAtTime(0, now, 0.015);
-    }
+    // Nivelación dinámica cero-latencia para modo Live / Smart Voice (empuja suavemente al soft-knee)
+    const liveDrive = 1.0 + compCtrl * 0.32;
+    this.liveLevelDrive.gain.setTargetAtTime(liveDrive, now, 0.02);
+
     this.stdOutGain.gain.setTargetAtTime(isLive ? 0 : 1, now, 0.01);
     this.liveOutGain.gain.setTargetAtTime(isLive ? 1 : 0, now, 0.01);
   }

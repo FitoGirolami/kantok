@@ -95,6 +95,7 @@ pub enum NativePreset {
     Studio = 1,
     Live = 2,
     Intensa = 3,
+    SmartVoice = 4,
 }
 
 impl NativePreset {
@@ -102,8 +103,10 @@ impl NativePreset {
         match s.to_lowercase().as_str() {
             "natural" => Self::Natural,
             "studio" | "rock_studio" => Self::Studio,
+            "live" => Self::Live,
             "intensa" | "intense" => Self::Intensa,
-            _ => Self::Live,
+            "smart_voice" | "smartvoice" | "smart" => Self::SmartVoice,
+            _ => Self::SmartVoice,
         }
     }
 
@@ -111,8 +114,9 @@ impl NativePreset {
         match v {
             0 => Self::Natural,
             1 => Self::Studio,
+            2 => Self::Live,
             3 => Self::Intensa,
-            _ => Self::Live,
+            _ => Self::SmartVoice,
         }
     }
 
@@ -122,6 +126,7 @@ impl NativePreset {
             Self::Studio => "studio",
             Self::Live => "live",
             Self::Intensa => "intensa",
+            Self::SmartVoice => "smart_voice",
         }
     }
 
@@ -132,30 +137,43 @@ impl NativePreset {
             ScaleId::Minor
         };
         match self {
+            Self::SmartVoice => PitchConfig {
+                enabled: true,
+                mode: PitchMode::Melody,
+                key_semitone,
+                scale,
+                intensity: 78.0,        // Calibrado 75–80%: corrección audible y musical
+                retune_speed_ms: 32.0,  // Calibrado 25–40 ms: respuesta firme sin robotizar
+                naturalness: 44.0,      // Preservación moderada de vibrato
+                octave_adapt: true,
+                formant_preserve: true,
+                noise_gate_db: -50.0,
+                live_mode: true,        // Baja latencia (640 smp = 13.33 ms @ 48 kHz)
+            },
             Self::Natural => PitchConfig {
                 enabled: true,
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 45.0,
-                retune_speed_ms: 110.0,
-                naturalness: 82.0,
+                intensity: 52.0,
+                retune_speed_ms: 75.0,
+                naturalness: 70.0,
                 octave_adapt: true,
                 formant_preserve: true,
-                noise_gate_db: -48.0,
-                live_mode: false,
+                noise_gate_db: -50.0,
+                live_mode: true,
             },
             Self::Studio => PitchConfig {
                 enabled: true,
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 72.0,
-                retune_speed_ms: 65.0,
-                naturalness: 62.0,
+                intensity: 78.0,
+                retune_speed_ms: 35.0,
+                naturalness: 46.0,
                 octave_adapt: true,
                 formant_preserve: true,
-                noise_gate_db: -48.0,
+                noise_gate_db: -50.0,
                 live_mode: false,
             },
             Self::Live => PitchConfig {
@@ -163,12 +181,12 @@ impl NativePreset {
                 mode: PitchMode::Melody,
                 key_semitone,
                 scale,
-                intensity: 68.0,
-                retune_speed_ms: 40.0,
-                naturalness: 65.0,
+                intensity: 76.0,
+                retune_speed_ms: 30.0,
+                naturalness: 48.0,
                 octave_adapt: true,
                 formant_preserve: true,
-                noise_gate_db: -48.0,
+                noise_gate_db: -50.0,
                 live_mode: true,
             },
             Self::Intensa => PitchConfig {
@@ -177,11 +195,11 @@ impl NativePreset {
                 key_semitone,
                 scale,
                 intensity: 100.0,
-                retune_speed_ms: 18.0,
-                naturalness: 15.0,
+                retune_speed_ms: 16.0,
+                naturalness: 12.0,
                 octave_adapt: true,
                 formant_preserve: true,
-                noise_gate_db: -48.0,
+                noise_gate_db: -50.0,
                 live_mode: true,
             },
         }
@@ -189,28 +207,39 @@ impl NativePreset {
 
     pub fn vocal_match_config(&self) -> VocalMatchConfig {
         match self {
+            Self::SmartVoice => VocalMatchConfig {
+                enabled: true,
+                intensity: 80.0,
+                compression_amount: 55.0,
+                reverb_amount: 24.0,
+                live_mode: true,
+            },
             Self::Natural => VocalMatchConfig {
                 enabled: true,
-                intensity: 45.0,
-                compression_amount: 35.0,
-                live_mode: false,
+                intensity: 50.0,
+                compression_amount: 38.0,
+                reverb_amount: 18.0,
+                live_mode: true,
             },
             Self::Studio => VocalMatchConfig {
                 enabled: true,
-                intensity: 75.0,
+                intensity: 82.0,
                 compression_amount: 62.0,
+                reverb_amount: 28.0,
                 live_mode: false,
             },
             Self::Live => VocalMatchConfig {
                 enabled: true,
-                intensity: 60.0,
-                compression_amount: 0.0,
+                intensity: 72.0,
+                compression_amount: 45.0,
+                reverb_amount: 16.0,
                 live_mode: true,
             },
             Self::Intensa => VocalMatchConfig {
                 enabled: true,
-                intensity: 85.0,
-                compression_amount: 50.0,
+                intensity: 88.0,
+                compression_amount: 65.0,
+                reverb_amount: 26.0,
                 live_mode: true,
             },
         }
@@ -303,8 +332,8 @@ impl SharedEngineState {
             panic_mute: AtomicBool::new(false),
             reset_feedback_mute: AtomicBool::new(false),
             companion_tap_enabled: AtomicBool::new(false),
-            preset_id: AtomicU32::new(NativePreset::Live as u32),
-            mic_volume_bits: AtomicU32::new(pack_f32(0.55)),
+            preset_id: AtomicU32::new(NativePreset::SmartVoice as u32),
+            mic_volume_bits: AtomicU32::new(pack_f32(0.85)),
             music_volume_bits: AtomicU32::new(pack_f32(0.65)),
             guide_volume_bits: AtomicU32::new(pack_f32(0.60)),
             seek_pending: AtomicBool::new(false),
@@ -518,7 +547,8 @@ impl RealtimeAudioProcessor {
             self.psola.set_melody_hint(None, 0.0);
         }
 
-        let mut feedback_allowed = true;
+        // 5. Bloqueo DC + FeedbackGuard adaptativo en línea (notches dinámicos + ducking suave + autorrecuperación)
+        // NUNCA silencia persistentemente notas vocales sostenidas
         for i in 0..frames {
             let raw = if mic_on {
                 mic_in.get(i).copied().unwrap_or(0.0)
@@ -528,14 +558,14 @@ impl RealtimeAudioProcessor {
             let dc_clean = raw - self.dc_prev_in + 0.995 * self.dc_prev_out;
             self.dc_prev_in = raw;
             self.dc_prev_out = dc_clean;
-            self.mic_mono_buf[i] = dc_clean;
-
-            if mic_on && !self.feedback_guard.analyze_sample(dc_clean) {
-                feedback_allowed = false;
-            }
+            self.mic_mono_buf[i] = if mic_on {
+                self.feedback_guard.process_sample(dc_clean)
+            } else {
+                0.0
+            };
         }
 
-        if mic_on && feedback_allowed {
+        if mic_on {
             self.psola
                 .process_block(&self.mic_mono_buf[..frames], &mut self.psola_out_buf[..frames]);
         } else {
@@ -546,8 +576,7 @@ impl RealtimeAudioProcessor {
 
         let ramp = 1.0 / (self.sample_rate as f32 * 0.010);
         for i in 0..frames {
-            let eff_mic_target = if feedback_allowed { target_mic_gain } else { 0.0 };
-            self.smooth_mic_gain += (eff_mic_target - self.smooth_mic_gain) * ramp * 8.0;
+            self.smooth_mic_gain += (target_mic_gain - self.smooth_mic_gain) * ramp * 8.0;
             self.smooth_music_gain += (target_music_gain - self.smooth_music_gain) * ramp * 8.0;
             self.smooth_guide_gain += (target_guide_gain - self.smooth_guide_gain) * ramp * 8.0;
 

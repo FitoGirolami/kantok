@@ -2,7 +2,14 @@ import type { MusicalKey, MusicalScaleId } from './audio';
 
 export type PitchCorrectionMode = 'melody' | 'scale' | 'chromatic';
 
-export type KantokPresetId = 'natural' | 'rock_studio' | 'live' | 'profesional' | 'intensa' | 'custom';
+export type KantokPresetId =
+  | 'smart_voice'
+  | 'natural'
+  | 'rock_studio'
+  | 'live'
+  | 'profesional'
+  | 'intensa'
+  | 'custom';
 
 export type ABCompareMode = 'processed' | 'original';
 
@@ -110,6 +117,27 @@ export interface KantokVoicePreset {
 }
 
 export const KANTOK_VOICE_PRESETS: readonly KantokVoicePreset[] = [
+  {
+    id: 'smart_voice',
+    name: 'KANTOK Smart Voice',
+    description:
+      'Preset automático inteligente: afinación guiada por melodía (78%, 32 ms), vibrato natural, perfil Vocal Match por canción y baja latencia apta para monitores externos.',
+    pitch: {
+      enabled: true,
+      intensity: 78,
+      retuneSpeedMs: 32,
+      naturalness: 44,
+      formantPreserve: true,
+      liveMode: true,
+    },
+    fx: {
+      vocalMatchEnabled: true,
+      vocalMatchIntensity: 80,
+      reverbAmount: 24,
+      compressionAmount: 55,
+      liveMode: true,
+    },
+  },
   {
     id: 'natural',
     name: 'Natural',
